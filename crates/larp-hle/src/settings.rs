@@ -343,6 +343,29 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             t if t.eq_ignore_ascii_case("off") => Some(0.0),
             _ => within(var, &text, -2.0, 2.0, false),
         },
+        Target::LumaSharpen => match text.trim() {
+            t if t.eq_ignore_ascii_case("off") => Some(0.0),
+            _ => within(var, &text, 0.0, 3.0, false),
+        },
+        Target::Vibrance => match text.trim() {
+            t if t.eq_ignore_ascii_case("off") => Some(0.0),
+            _ => within(var, &text, -1.0, 1.0, false),
+        },
+        Target::SpeckleFilter => match text.trim().to_ascii_lowercase().as_str() {
+            "0" | "off" | "false" | "no" => Some(0.0),
+            "1" | "on" | "true" | "yes" => Some(1.0),
+            _ => None,
+        },
+        Target::StartupSwitch { on_val, .. } => {
+            let t = text.trim();
+            if t.eq_ignore_ascii_case(on_val) || matches!(t.to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes" | "16x") {
+                Some(1.0)
+            } else if matches!(t.to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no" | "none") {
+                Some(0.0)
+            } else {
+                None
+            }
+        }
         // One of the option's own values, by its text.
         Target::HudPlacement | Target::HudScale | Target::Reflex => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         // The same, or the variable's numbers: 0 none, 1 or 2 one picture
@@ -594,6 +617,10 @@ fn ours(target: Target, value: Option<f64>) {
         // Read once, at the upscaler's first frame; the variable there wins. Off by default (1.3).
         Target::UpscalerAutoExposure => larp_gpu::dlss::ask_auto_exposure(value == Some(1.0)),
         Target::Exposure => larp_gpu::planes::ask_exposure(value.unwrap_or(0.0)),
+        Target::LumaSharpen => larp_gpu::postfx::ask_luma_sharpen(value.map(|v| v as f32)),
+        Target::Vibrance => larp_gpu::postfx::ask_vibrance(value.map(|v| v as f32)),
+        Target::SpeckleFilter => larp_gpu::planes::ask_speckle_filter(value.map(|v| v >= 0.5)),
+        Target::StartupSwitch { .. } => {}
         Target::HudPlacement => larp_gpu::hud_layout::ask_placement(value.unwrap_or(0.0)),
         Target::HudScale => larp_gpu::hud_layout::ask_scale(value.unwrap_or(1.0)),
         Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
@@ -655,6 +682,10 @@ fn ours_status(target: Target) -> String {
         Target::Sharpening => larp_gpu::sharpen::status(),
         Target::UpscalerAutoExposure => String::new(),
         Target::Exposure => larp_gpu::planes::exposure_status(),
+        Target::LumaSharpen => larp_gpu::postfx::luma_sharpen_status(),
+        Target::Vibrance => larp_gpu::postfx::vibrance_status(),
+        Target::SpeckleFilter => larp_gpu::planes::speckle_filter_status(),
+        Target::StartupSwitch { .. } => String::new(),
         Target::HudPlacement | Target::HudScale => String::new(),
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
@@ -695,6 +726,47 @@ fn save(path: &Path, text: &str) -> std::io::Result<()> {
 /// option a variable fixes is left to it (`LARP_HDR_TONEMAP` wins over the
 /// file), and the tone mapping still runs only with HDR (`LARP_HDR=1`). A
 /// file that is not there or not read: nothing (the load says why).
+/// Reads `Target::StartupSwitch` options from `settings.ini` ahead of GPU/shader init.
+/// Explicit environment variables always win; `default_on` switches default to `on_val`
+/// when neither env nor `settings.ini` disables them.
+///
+/// # Safety
+/// Must be called on the main thread before background threads are spawned.
+pub unsafe fn early_switches(path: &Path) {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let file = file::File::parse(&text);
+    let mut applied = Vec::new();
+    for def in SETTINGS.iter() {
+        let Target::StartupSwitch { var, on_val, off_val, default_on } = def.target else {
+            continue;
+        };
+        if std::env::var_os(var).is_some() {
+            continue;
+        }
+        let picked = file
+            .entries()
+            .filter(|e| e.key == def.key)
+            .last()
+            .and_then(|e| parse(def, e.value))
+            .flatten()
+            .map(|i| def.choices[i].value >= 0.5);
+        let enable = picked.unwrap_or(default_on);
+        let val = if enable { on_val } else { off_val };
+        if !val.is_empty() {
+            // SAFETY: caller guarantees single-threaded startup before worker threads exist.
+            unsafe { std::env::set_var(var, val) };
+            applied.push(format!("{var}={val}"));
+        }
+    }
+    if !applied.is_empty() {
+        tracing::info!(
+            file = %path.display(),
+            switches = %applied.join(" "),
+            "settings: startup picture switches applied"
+        );
+    }
+}
+
 pub fn early_hdr(path: &Path) {
     let Ok(text) = std::fs::read_to_string(path) else {
         return;
@@ -1196,6 +1268,10 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::HudPlacement
             | Target::HudScale
             | Target::Exposure
+            | Target::LumaSharpen
+            | Target::Vibrance
+            | Target::SpeckleFilter
+            | Target::StartupSwitch { .. }
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
@@ -1244,6 +1320,10 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::HudPlacement
             | Target::HudScale
             | Target::Exposure
+            | Target::LumaSharpen
+            | Target::Vibrance
+            | Target::SpeckleFilter
+            | Target::StartupSwitch { .. }
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail

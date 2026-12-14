@@ -26,8 +26,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("Larp-Fusion")]
 [assembly: AssemblyDescription("Settings and start for Larp-Fusion")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace Larp
 {
@@ -693,14 +693,34 @@ namespace Larp
                 new string[] { "off", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1" },
                 new string[] { "Off", "0.1", "0.2", "0.3 (light)", "0.4", "0.5 (medium)", "0.6", "0.7", "0.8 (strong)", "0.9", "1.0" },
                 "Sharpening of the upscaled picture: FSR's own under FSR, NVIDIA Image Scaling's or AMD CAS's under DLSS (DLSS sharpener, below), and the same on the game's own anti-aliasing (TAA) with Upscaler off." + f10) { Ini = "upscaler_sharpening", Kind = Kind.Slider });
-            list.Add(new Opt(Group.Upscaling, "lumasharpen", "Luma sharpen", "0",
-                new string[] { "0", "0.2", "0.4", "0.65", "0.8", "1.0" },
-                new string[] { "Off", "0.2", "0.4 (light)", "0.65 (medium)", "0.8", "1.0 (strong)" },
-                "Sharpening of the finished picture's brightness after the game's colour grading, before the HUD. Works with any upscaler.") { Env = "LARP_LUMASHARPEN", Kind = Kind.Slider });
-            list.Add(new Opt(Group.Picture, "vibrance", "Vibrance", "0",
-                new string[] { "-0.3", "-0.15", "0", "0.15", "0.3", "0.5" },
-                new string[] { "-0.3 (less colour)", "-0.15", "Off", "0.15 (light)", "0.3 (medium)", "0.5 (strong)" },
-                "More colour in dull colours than in vivid ones, after the game's colour grading, before the HUD. Greys stay grey. Left of Off: less colour.") { Env = "LARP_VIBRANCE", Kind = Kind.Slider });
+            list.Add(new Opt(Group.Upscaling, "lumasharpen", "Luma sharpen", "off",
+                new string[] { "off", "0.35", "0.65", "1.0", "1.5", "2.0", "3.0" },
+                new string[] { "Off", "0.35 (light)", "0.65 (medium)", "1.0", "1.5 (strong)", "2.0", "3.0" },
+                "Live luminance sharpening after the game's colour grading, before the HUD (Gimzzy V4.8). Works with any upscaler." + f10) { Ini = "luma_sharpen", Kind = Kind.Slider });
+            list.Add(new Opt(Group.Picture, "vibrance", "Vibrance", "off",
+                new string[] { "-0.5", "-0.25", "off", "+0.15", "+0.30", "+0.50", "+0.75" },
+                new string[] { "-0.5", "-0.25", "Off", "+0.15 (light)", "+0.30 (medium)", "+0.50 (strong)", "+0.75" },
+                "Live colour vibrance after colour grading, before the HUD (Gimzzy V4.8): boosts muted colours while keeping skin tones and saturated hues natural." + f10) { Ini = "vibrance", Kind = Kind.Slider });
+            list.Add(new Opt(Group.Picture, "speckle_filter", "Speckle filter", "on",
+                new string[] { "on", "off" },
+                new string[] { "On", "Off" },
+                "Live V4.7/V4.8 base-plane firefly/speckle filter: cleans lone bright or dark dots in reflections and glass using the brightest neighbour's true colour." + f10) { Ini = "speckle_filter" });
+            list.Add(new Opt(Group.Picture, "anisotropy_16x", "Anisotropic 16x", "off",
+                new string[] { "off", "16x" },
+                new string[] { "Game's own", "16x" },
+                "Forces 16x anisotropic filtering on all anisotropic samplers for sharper roads, wood, and shores at flat angles (point/bilinear samplers stay untouched). Takes effect at the next start." + f10) { Ini = "anisotropy_16x" });
+            list.Add(new Opt(Group.Picture, "clamp_hdr", "Black square guard", "off",
+                new string[] { "off", "on" },
+                new string[] { "Off", "On" },
+                "Gimzzy V4.8 Black Square Guard: scrubs NaN/Inf on shader picture writes so broken numbers do not spread as black squares. Takes effect at the next start (rebuilds shader cache)." + f10) { Ini = "clamp_hdr" });
+            list.Add(new Opt(Group.Picture, "water_colour_fix", "Water colour fix", "off",
+                new string[] { "off", "on" },
+                new string[] { "Off", "On" },
+                "Gimzzy V4.8 Water colour fix: keeps textures private out of the shared alias heap to eliminate coloured lines along water edges. Takes effect at the next start." + f10) { Ini = "water_colour_fix" });
+            list.Add(new Opt(Group.Picture, "water_dot_fix", "Water dot fix", "off",
+                new string[] { "off", "on" },
+                new string[] { "Off", "On" },
+                "Gimzzy V4.8 Water dot fix: keeps the R11G11B10 water scene copy in private memory to remove dots along waterlines. Lighter than Water colour fix. Takes effect at the next start." + f10) { Ini = "water_dot_fix" });
             list.Add(new Opt(Group.Picture, "exposure", "Exposure", "0.0",
                 new string[] { "-2.0", "-1.5", "-1.0", "-0.75", "-0.5", "-0.25", "0.0", "+0.25", "+0.5", "+0.75", "+1.0", "+1.5", "+2.0" },
                 new string[] { "-2.0 EV", "-1.5 EV", "-1.0 EV", "-0.75 EV", "-0.5 EV", "-0.25 EV", "Off", "+0.25 EV", "+0.5 EV", "+0.75 EV", "+1.0 EV", "+1.5 EV", "+2.0 EV" },
@@ -852,6 +872,11 @@ namespace Larp
                 new string[] { "Off", "On" },
                 "The upscaler (DLSS, Ray Reconstruction, FSR) measures the picture's brightness itself instead of using the game's exposure. Off (default): the game's exposure, no brightness pumping at night. On: the old way. The game takes it at its start: a change in F10 is used at the next Play." + f10)
                 { Ini = "upscaler_auto_exposure", Notes = new string[] { "The game's exposure: no brightness pumping at night.", "The upscaler's own auto exposure, as before 1.3." } });
+            list.Add(new Opt(Group.Advanced, "shader_heap", "NVIDIA shader heap", "auto",
+                new string[] { "auto", "2048", "3072", "4095" },
+                new string[] { "2048 MB (auto, no admin)", "2048 MB", "3072 MB (admin)", "4095 MB (admin)" },
+                "Play automatically runs via bin\\exoborne.exe which uses NVIDIA's predefined 2048 MB shader heap profile (0x80000000) with zero admin rights (instead of larp.exe's 512 MB default). Pick 3072 MB or 4095 MB if you have admin rights to raise the driver profile even higher.")
+                { Env = "LARP_SHADER_HEAP_MB", Sets = new string[] { null, "2048", "3072", "4095" }, Kind = Kind.Segments });
             list.Add(new Opt(Group.Advanced, "priority", "Process priority", "normal",
                 new string[] { "normal", "above", "high" },
                 new string[] { "Normal", "Above normal", "High" },
@@ -991,9 +1016,49 @@ namespace Larp
         public static string LarpExe()
         {
             string here = Path.GetDirectoryName(Application.ExecutablePath);
-            foreach (string p in new string[] { Path.Combine(here, "larp.exe"), Path.Combine(here, Path.Combine("bin", "larp.exe")) })
+            foreach (string p in new string[] {
+                Path.Combine(here, "larp.exe"),
+                Path.Combine(here, Path.Combine("bin", "larp.exe")),
+                Path.Combine(here, Path.Combine("bin", "exoborne.exe")),
+                Path.Combine(here, "exoborne.exe")
+            })
                 if (File.Exists(p)) return p;
             return null;
+        }
+
+        // Syncs bin\larp.exe -> bin\exoborne.exe so NVIDIA's built-in 2048 MiB shader heap profile
+        // (0x001abc0f = 0x80000000) applies automatically with zero admin rights instead of larp.exe's
+        // 512 MiB default. Set LARP_NO_HEAP_ALIAS=1 in Further switches to run larp.exe directly.
+        public static string RuntimeExe(string larp, Dictionary<string, string> env)
+        {
+            if (larp == null) return null;
+            if (env != null && SwitchOn(env, "LARP_NO_HEAP_ALIAS")) return larp;
+            string dir = Path.GetDirectoryName(larp);
+            string alias = Path.Combine(dir, "exoborne.exe");
+            if (string.Equals(larp, alias, StringComparison.OrdinalIgnoreCase)) return alias;
+            try
+            {
+                FileInfo src = new FileInfo(larp);
+                bool needSync = !File.Exists(alias);
+                if (!needSync)
+                {
+                    FileInfo dst = new FileInfo(alias);
+                    needSync = dst.Length != src.Length || dst.LastWriteTimeUtc != src.LastWriteTimeUtc;
+                }
+                if (needSync)
+                {
+                    string tmp = alias + ".tmp";
+                    File.Copy(larp, tmp, true);
+                    File.SetLastWriteTimeUtc(tmp, src.LastWriteTimeUtc);
+                    if (File.Exists(alias)) File.Delete(alias);
+                    File.Move(tmp, alias);
+                }
+                return alias;
+            }
+            catch (Exception)
+            {
+                return larp;
+            }
         }
 
         // Where a run works and keeps cache\ and data\ by default: the folder above larp.exe's bin folder, else
@@ -1435,7 +1500,7 @@ namespace Larp
 
         public MainForm()
         {
-            Text = "Larp-Fusion 1.0.0";
+            Text = "Larp-Fusion 1.1";
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -1459,7 +1524,7 @@ namespace Larp
             logo.SetBounds(24, 24, 24, 24);
             Label name = Theme.Label("larp-fusion", Theme.Brand, Theme.Text);
             name.Location = new Point(56, 24 + (24 - Theme.Unscaled(name.PreferredHeight)) / 2);
-            Label version = Theme.Label("1.0.0", Theme.Figures, Theme.Faint);
+            Label version = Theme.Label("1.1", Theme.Figures, Theme.Faint);
             version.Location = new Point(56 + Theme.Unscaled(name.PreferredWidth) + 4, 24 + (24 - Theme.Unscaled(version.PreferredHeight)) / 2 + 1);
             Label section = Theme.Label("Settings", Theme.Figures, Theme.Faint);
             section.Location = new Point(24, 88);
@@ -2273,15 +2338,20 @@ namespace Larp
         void Nvprofile(string larp, bool elevated, Action<int> then)
         {
             Busy(true);
-            status.Text = "Setting NVIDIA shader heap\u2026";
+            status.Text = "Checking NVIDIA shader heap\u2026";
+            Dictionary<string, string> env = Settings.Environment_(store, opts, larp);
+            string runExe = Settings.RuntimeExe(larp, env);
+            string heapMb = null;
+            env.TryGetValue("LARP_SHADER_HEAP_MB", out heapMb);
+            string args = string.IsNullOrEmpty(heapMb) ? "nvprofile" : "nvprofile --mb " + heapMb;
             ThreadPool.QueueUserWorkItem(delegate
             {
                 int code = -1;
                 try
                 {
-                    ProcessStartInfo i = new ProcessStartInfo(larp, "nvprofile");
+                    ProcessStartInfo i = new ProcessStartInfo(runExe, args);
                     i.UseShellExecute = elevated; i.CreateNoWindow = true; i.WindowStyle = ProcessWindowStyle.Hidden;
-                    i.WorkingDirectory = Path.GetDirectoryName(larp);
+                    i.WorkingDirectory = Path.GetDirectoryName(runExe);
                     if (elevated) i.Verb = "runas";
                     // With runas, Start returns once Windows' question is answered: the 60 s are larp's own.
                     using (Process p = Process.Start(i)) { if (p != null) code = p.WaitForExit(60000) ? p.ExitCode : -2; }
@@ -2514,7 +2584,8 @@ namespace Larp
             try
             {
                 Directory.CreateDirectory(env["LARP_CACHE_DIR"]);
-                precompiling = Prepare.Start(this, Start(larp, args.ToString(), env), Path.Combine(Store.LogDir, "precompile.log"), then != null, delegate(int code, bool cancelled)
+                string runExe = Settings.RuntimeExe(larp, env);
+                precompiling = Prepare.Start(this, Start(runExe, args.ToString(), env), Path.Combine(Store.LogDir, "precompile.log"), then != null, delegate(int code, bool cancelled)
                 {
                     precompiling = null;
                     Busy(false);
@@ -2584,15 +2655,16 @@ namespace Larp
                 List<string> parts = new List<string>();
                 foreach (KeyValuePair<string, string> p in env) parts.Add(p.Key + "=" + p.Value);
                 parts.Sort(StringComparer.Ordinal);
+                string runExe = Settings.RuntimeExe(larp, env);
                 log.WriteLine("# launcher " + Application.ProductVersion + "; display=" + Settings.Value(store, opts, "display") + " " + Settings.Value(store, opts, "window") + "; " + string.Join(" ", parts.ToArray()));
-                log.WriteLine("> larp.exe " + arguments);
+                log.WriteLine("> " + Path.GetFileName(runExe) + " " + arguments);
                 if (Settings.Dev(store)) log.WriteLine("# DEVELOPER MODE on (LARP_DEV=1): every settings guard is off; this run's problems may come from settings locked for players");
                 string topped = KeymapTopUp(larp);
                 if (topped.Length > 0) log.WriteLine("# controls.ini brought up to 1.3's keymap: " + topped);
                 if (heapLine != null) log.WriteLine(heapLine);
                 heapLine = null;
                 Process p2 = new Process();
-                ProcessStartInfo i = Start(larp, arguments, env);
+                ProcessStartInfo i = Start(runExe, arguments, env);
                 i.CreateNoWindow = true;
                 i.RedirectStandardOutput = true; i.RedirectStandardError = true;
                 i.StandardOutputEncoding = Encoding.UTF8; i.StandardErrorEncoding = Encoding.UTF8;

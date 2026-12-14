@@ -1770,6 +1770,20 @@ impl Store {
             }
         }
         let Some(f) = figures else { return };
+        // Gimzzy V4.8 (`LARP_KEPT_OVER_DROP`, on unless `0`): when card memory is over target,
+        // drop up to 64 MiB/frame of kept textures even when holes exist between live textures
+        // in texture heaps, so heaps can empty and be released over long sessions.
+        const OVER_STEP: u64 = 64 << 20;
+        let over = f.used.saturating_sub(f.target());
+        if over > 0 && over_drop() {
+            let mut dropped = 0u64;
+            let limit = over.min(OVER_STEP);
+            while dropped < limit {
+                let Some(bytes) = self.drop_next(frame) else { break };
+                DROPPED_BY[1].fetch_add(bytes, Relaxed);
+                dropped += bytes;
+            }
+        }
         let going: u64 = self.going.iter().map(|g| g.2).sum();
         // (`LARP_HEAPS_BUDGET=1`: room a card heap made past the target asked
         // for, `crate::cardmem::ask_room`; 0 otherwise.)
@@ -1992,6 +2006,12 @@ fn heap_plan(mut heaps: Vec<(u64, bool, Vec<(u64, u64)>)>, mut need: u64) -> Vec
 pub(crate) fn kept_by_heap() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("LARP_KEPT_BY_HEAP").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// Kept textures drop up to 64 MiB/frame while card memory is over target (`LARP_KEPT_OVER_DROP=0` turns it off).
+fn over_drop() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_KEPT_OVER_DROP").map_or(true, |v| v.trim() != "0"))
 }
 
 #[cfg(test)]

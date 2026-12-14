@@ -31,6 +31,18 @@ pub fn run(
         None => println!("build          unknown ({hash})"),
     }
 
+    // Apply settings.ini's startup picture switches and HDR tone mapping BEFORE background
+    // threads (`start_cache_prune`, `audio_watch`) or replacement shaders open.
+    {
+        let title_dir = exe.parent().unwrap_or(Path::new("."));
+        let manifest = std::fs::read_to_string(title_dir.join("MicrosoftGame.config")).unwrap_or_default();
+        let title = larp_hle::runtime::Title::from_manifest(&manifest);
+        let storage = cfg.data_subdir(&format!("{:08X}/storage", title.id))?;
+        let settings_path = larp_hle::runtime::Title { storage, ..title }.settings_file();
+        // SAFETY: still on the main thread before background threads are spawned below.
+        unsafe { larp_hle::settings::early_switches(&settings_path) };
+        larp_hle::settings::early_hdr(&settings_path);
+    }
     let images = cfg.cache_subdir("images")?;
     larp_hle::modules::d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?);
     // Old shader sets and pipeline folders, a few minutes in, on a background thread.
@@ -38,17 +50,6 @@ pub fn run(
         larp_hle::modules::d3d12x::start_cache_prune(cfg.cache_dir.clone());
     }
     larp_hle::audio_watch::start();
-    // settings.ini's HDR tone mapping options before the replacement shaders' folder is read: it
-    // takes the tone mapping's replacements only where a tone mapper is asked for by then, and
-    // the whole file is loaded only after the title's DLLs are bound (issue #257). The same
-    // settings file as `settings::load`'s below (the title's id from its manifest).
-    {
-        let title_dir = exe.parent().unwrap_or(Path::new("."));
-        let manifest = std::fs::read_to_string(title_dir.join("MicrosoftGame.config")).unwrap_or_default();
-        let title = larp_hle::runtime::Title::from_manifest(&manifest);
-        let storage = cfg.data_subdir(&format!("{:08X}/storage", title.id))?;
-        larp_hle::settings::early_hdr(&larp_hle::runtime::Title { storage, ..title }.settings_file());
-    }
     // Our replacement shaders, before the title starts.
     larp_hle::modules::d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
     // DirectStorage's decoded results, beside the translations.

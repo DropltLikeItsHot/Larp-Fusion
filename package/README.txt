@@ -1,19 +1,22 @@
-larp-dilih: CNF's larp (release build) for the game's Xbox Series files, with DropItLikeItsHot's changes.
-BUILD.txt says which commit this is. You need your own copy of the game; nothing of it is in here.
+Larp-Fusion 1.1: Hybrid Xbox Series compatibility layer combining Larp-Fusion 1.0.0 (DILIH 1.3.2 + Nerr 5.2 Ultra GI + 69 visually identical FPS optimizations + Ultra RT 2.0 + RenoDRT HDR) with GimzzyLarp V4.8 graphics, shader, water, shadow, and VRAM upgrades.
+BUILD.txt says what is in this build. You need your own copy of the game; nothing of it is in here.
 
 New here? Read HOW-TO-PLAY.txt first.
 
-What is new compared to CNF's larp (larp-dilih 1.2.2; full list in CHANGELOG.md)
-- Ray-tracing and shadow settings default to the console's own (Series S or Series X; soft shadows and ray-tracing
-  detail Low); picking a value the consoles don't use asks first, naming its known issue.
-- Fixes: a GPU hang ("gun shop" crash), black flickering textures and trees, cascade shadow staircases,
-  AMD / Intel fixes with an FSR fallback, safer behaviour on GeForce GTX 10 cards.
-- Memory: the NVIDIA driver's shader cache no longer fills RAM.
-- Shaders prepared before play (launcher button + automatic step), a pipeline cache, no compile freezes.
-- DirectStorage: decoded data kept in a bounded disk cache across runs.
-- The larp launcher: vignette on by default (as the game ships), CAS / luma sharpen / vibrance (off by default), low-end
-  auto-scaling, keyboard and mouse (controls.ini; a simple controller layout in bin\bindings.ini), audio stutter fix.
-Same in-game menus as CNF's larp (F9, F10), same folders, same scripts.
+What is new in Larp-Fusion 1.1 (full list in CHANGELOG.md)
+- Graphics & Shader Fixes (Gimzzy V4.8 + Nerr 5.2):
+  - Cutout tree/foliage texture alpha in RT sunlight (`leaf_alpha.hlsli`) — no more solid rectangular tree shadows.
+  - Updated HLSL->DXIL replacement shaders with FG glass/water/glossy flicker fixes (ray-query TMin clamp, local-shadow denoise ballot fix, cascade-shadow UINT scalar fix) and water tile list replacement (`1aa247ed3653b616`).
+  - Mirror makeup dark/glossy face fix (`CB_SHADER_MASK` + `BOUNDED_SCALAR_READS`, #3260/#3261).
+  - Sun-shadow min/max pyramid point-sampling fix (`ROUNDED_POINT_SAMPLES`, #4426 — removes dark 16x16 sunlit ground tiles).
+  - Cube-map min-LOD preservation under sharpness bias, unfiltered plain point samplers, and water culling LDS fault fix.
+  - Sky/cloud squares fix when panning (`LARP_VIEW_SLACK`), plus long-session VRAM over-target cleanup (`LARP_KEPT_OVER_DROP`).
+- Live F10 & Launcher Picture Controls:
+  - Live (no restart) Luma Sharpen, Vibrance, Exposure, and V4.7/V4.8 Speckle Filter in F10 > Display and the launcher.
+  - Anisotropic 16x, Black Square Guard (`clamp_hdr`), Water Colour Fix (`water_colour_fix`), Water Dot Fix (`water_dot_fix`), and PostFX toggles (DoF, Vignette, Aim Vignette, Lens Flare).
+  - Retains Ultra RT 2.0 (`rt_clarity`, `gi_high_plus`), Ultra GI div-by-zero & 12x16 LDS reflection cache fixes, RenoDRT HDR tone mapping, real game exposure for DLSS RR (`upscaler_auto_exposure = off`), and all 69 visually identical FPS optimizations (`LARP_FPS_OPT=1`).
+- Automatic 2048 MiB+ NVIDIA Shader Heap (Zero Admin):
+  - Both larp-launcher.exe and series-x.cmd/series-s.cmd automatically sync and launch bin\exoborne.exe, activating NVIDIA's built-in 2048 MiB shader heap profile (`0x80000000`) with zero admin rights (instead of larp.exe's 512 MiB default), plus optional 3072/4095 MiB override (`LARP_SHADER_HEAP_MB`) when admin is available.
 
 Start, with the launcher
 1. larp-launcher.exe   asks once for the game's exe (game_scarlett_master.exe in the game's folder).

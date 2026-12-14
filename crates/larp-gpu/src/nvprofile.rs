@@ -68,9 +68,15 @@ const GET_SETTING: u32 = 0x73BF_8338;
 const SETTING: u32 = 0x001A_BC0F;
 const MIB: u32 = 1 << 20;
 
-/// The heap size for a card with `vram` bytes of its own memory: 2048 MiB
-/// from 12 GB up (0 = not known, taken as a small card), else 1024 MiB.
+/// The heap size for a card with `vram` bytes of its own memory: `LARP_SHADER_HEAP_MB`
+/// (512..=4095 MiB) if set, else 2048 MiB from 12 GB up (0 = not known, taken as a small card),
+/// else 1024 MiB.
 fn wanted(vram: u64) -> u32 {
+    if let Ok(text) = std::env::var("LARP_SHADER_HEAP_MB")
+        && let Ok(mb) = text.trim().parse::<u32>()
+    {
+        return mb.clamp(512, 4095) * MIB;
+    }
     if vram >= 12 << 30 { 2048 * MIB } else { 1024 * MIB }
 }
 

@@ -170,9 +170,48 @@ fn settings() -> &'static Settings {
     })
 }
 
+/// Live F10 overrides (sentinel `u32::MAX` = use env default).
+static SHARPEN_LIVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+static VIBRANCE_LIVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
+/// Sets live Luma Sharpen strength (0.0 to 3.0; `None` restores env default).
+pub fn ask_luma_sharpen(strength: Option<f32>) {
+    let bits = strength.map_or(u32::MAX, |v| v.clamp(0.0, 3.0).to_bits());
+    SHARPEN_LIVE.store(bits, Relaxed);
+}
+
+/// Sets live Vibrance (-1.0 to 1.0; `None` restores env default).
+pub fn ask_vibrance(amount: Option<f32>) {
+    let bits = amount.map_or(u32::MAX, |v| v.clamp(-1.0, 1.0).to_bits());
+    VIBRANCE_LIVE.store(bits, Relaxed);
+}
+
+pub fn luma_sharpen_status() -> String {
+    let v = effective().sharpen;
+    if v <= 0.0 { "off".into() } else { format!("{v:.2}") }
+}
+
+pub fn vibrance_status() -> String {
+    let v = effective().vibrance;
+    if v == 0.0 { "off".into() } else { format!("{v:+.2}") }
+}
+
+fn effective() -> Settings {
+    let mut s = *settings();
+    let sh = SHARPEN_LIVE.load(Relaxed);
+    if sh != u32::MAX {
+        s.sharpen = f32::from_bits(sh);
+    }
+    let vb = VIBRANCE_LIVE.load(Relaxed);
+    if vb != u32::MAX {
+        s.vibrance = f32::from_bits(vb);
+    }
+    s
+}
+
 /// Whether the pass is asked for (and not given up).
 pub(crate) fn on() -> bool {
-    settings().on() && GIVEN_UP.get().is_none()
+    effective().on() && GIVEN_UP.get().is_none()
 }
 
 const SOURCE: &str = r#"
@@ -416,7 +455,7 @@ impl Pass {
         crate::hostmem::committed(crate::hostmem::Pool::Sharpen, &heap, &made);
         crate::residency::set_resource(device, &made, crate::residency::Priority::Critical);
         MADE.fetch_add(1, Relaxed);
-        let s = settings();
+        let s = effective();
         tracing::info!(
             size = format_args!("{}x{}", desc.Width, desc.Height),
             format = desc.Format.0,
@@ -476,7 +515,8 @@ pub(crate) fn record(list: &HostList, target: &ID3D12Resource, view: Option<D3D1
     let Some(pipeline) = pass.pipeline(&host.device, format) else { return false };
     let Some(copy) = pass.copy(&host.device, &desc) else { return false };
     let (width, height) = (desc.Width as u32, desc.Height);
-    let constants = constants(settings(), width, height);
+    let s = effective();
+    let constants = constants(&s, width, height);
     let slot = pass.next.fetch_add(1, Relaxed) % VIEWS;
     let cpu = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + (slot * pass.step) as usize };
     let gpu = D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(slot * pass.step) };

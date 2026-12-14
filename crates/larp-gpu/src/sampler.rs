@@ -29,7 +29,11 @@ struct Fields {
 impl Fields {
     fn host(&self) -> D3D12_SAMPLER_DESC {
         let linear = |f: u32| u32::from(f == 1 || f == 3);
-        let aniso = self.mag >= 2 || self.min >= 2;
+        // CreateSamplerX encodes point sampling as ANISO_POINT on both axes.
+        // At 1x this is a single point tap; D3D12's anisotropic filter would
+        // blend neighbouring texels and force linear mip filtering (Gimzzy V4.8).
+        let point_1x = self.mag == 2 && self.min == 2 && self.anisotropy == 1;
+        let aniso = !point_1x && (self.mag >= 2 || self.min >= 2);
         // The console compares when the instruction says so, with the
         // sampler's function; the host needs a comparison sampler for that.
         // A sampler given a real test (less ... greater-or-equal) is one;
@@ -91,4 +95,34 @@ pub(crate) fn console(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
         border: [f(17), f(18), f(19), f(20)],
     }
     .host()
+}
+
+#[cfg(test)]
+mod point_sampler_tests {
+    use super::*;
+
+    fn point_1x() -> [u32; 27] {
+        let mut words = [0u32; 27];
+        words[1] = 2; // ANISO_POINT mag
+        words[2] = 2; // ANISO_POINT min
+        words[3] = 1; // point mip
+        words[10] = f32::MAX.to_bits();
+        words[13] = 1; // anisotropy 1x
+        words
+    }
+
+    #[test]
+    fn one_tap_point_is_not_filtered_as_anisotropic() {
+        let words = point_1x();
+        let desc = console(&words);
+        assert_eq!(desc.Filter, D3D12_FILTER_MIN_MAG_MIP_POINT);
+        assert_eq!(desc.MaxAnisotropy, 1);
+    }
+
+    #[test]
+    fn one_tap_point_preserves_linear_mip_filter() {
+        let mut words = point_1x();
+        words[3] = 2; // linear mip
+        assert_eq!(console(&words).Filter, D3D12_FILTER_MIN_MAG_POINT_MIP_LINEAR);
+    }
 }

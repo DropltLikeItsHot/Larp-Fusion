@@ -155,7 +155,11 @@ enum Command {
     /// Put NVIDIA's shader heap setting into this program's driver profile
     /// (`larp-gpu` `nvprofile.rs`). Exit code 0 set, 1 failed, 2 needs
     /// administrator rights, 3 nothing to do here.
-    Nvprofile,
+    Nvprofile {
+        /// Optional shader heap size in MiB (512..=4095) overriding the default.
+        #[arg(long)]
+        mb: Option<u32>,
+    },
     /// Put the newest logs, the game's settings.ini and crash notes and the
     /// launcher's settings into one .zip for a bug report, the Windows user
     /// name taken out of every path (`ziplogs.rs`).
@@ -298,7 +302,13 @@ fn main() -> Result<()> {
             run::run(&exe, unimplemented, strict, execute, console, stream_budget, card_budget, &title_args)
         }
         Command::Config => show_config(),
-        Command::Nvprofile => std::process::exit(larp_hle::nvprofile::command()),
+        Command::Nvprofile { mb } => {
+            if let Some(mb) = mb {
+                // SAFETY: single-threaded subcommand before nvprofile reads the environment.
+                unsafe { std::env::set_var("LARP_SHADER_HEAP_MB", mb.clamp(512, 4095).to_string()) };
+            }
+            std::process::exit(larp_hle::nvprofile::command())
+        }
         Command::ZipLogs => ziplogs::run(),
         Command::Pads { test } => {
             if test {

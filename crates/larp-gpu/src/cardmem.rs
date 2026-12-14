@@ -892,15 +892,24 @@ fn place_counted(used: u64, limit: u64, bytes: u64) -> bool {
         .is_ok()
 }
 
+/// `LARP_ALIAS_SHARE=1`, `0`, or `buffers` (keeps all textures private to avoid colored water edges).
+pub(crate) fn share_pool_buffers_only() -> bool {
+    static BUFFERS: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        std::env::var("LARP_ALIAS_SHARE")
+            .is_ok_and(|v| v.trim().eq_ignore_ascii_case("buffers"))
+    });
+    *BUFFERS
+}
+
 /// Whether the host copies of the title's alias pool share memory as the
 /// title's resources share pages (`crate::poolheap`): on a card whose
 /// budget is under [`SHARE_UNDER`]. Sharing saves memory and nothing else,
 /// so a card with room keeps a host copy of its own for each resource.
-/// `LARP_ALIAS_SHARE=1` or `0` says it for the run, whatever the card.
+/// `LARP_ALIAS_SHARE=1`, `buffers`, or `0` says it for the run, whatever the card.
 pub(crate) fn share_pool() -> bool {
     static ASKED: std::sync::LazyLock<Option<bool>> =
-        std::sync::LazyLock::new(|| match std::env::var("LARP_ALIAS_SHARE").as_deref() {
-            Ok("1") => Some(true),
+        std::sync::LazyLock::new(|| match std::env::var("LARP_ALIAS_SHARE").as_deref().map(str::trim) {
+            Ok("1") | Ok("buffers") | Ok("BUFFERS") => Some(true),
             Ok("0") => Some(false),
             _ => None,
         });

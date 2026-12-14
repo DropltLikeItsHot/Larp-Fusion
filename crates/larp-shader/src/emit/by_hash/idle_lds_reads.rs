@@ -50,6 +50,7 @@
     0x78c04f8d197a2904, // CS_AmbientMapSkyClassified32
     0x7c4002c5baa28f33, // CS_GenerateNonPowerOfTwoAlongYMips
     0x89d08e561897d4e5, // CS_Tree_BatchCull_ImposterOnly
+    0xcbf9b65f2249ba96, // CS_CullWaterPatchesUsingCalmingInfo
     0xd2b169b82f67ec5b, // CS_RayPrePass_Alpha
     0xdd411d22d78b3625, // CS_GenerateRayBins
     0xdf3cf10a274e26ca, // CS_Emit_Static_Cylinder

@@ -56,7 +56,29 @@ if (-not $Intro) { $args_ += '-skipToIIS' }
 Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' })"
 Write-Host "options.ini: $($opt['frame_rate']) frames a second, stream budget $($opt['stream_budget'])"
 Write-Host "log:  $log"
-$p = Start-Process -FilePath (Join-Path $bin 'larp.exe') -ArgumentList $args_ -NoNewWindow -PassThru `
+$exe = Join-Path $bin 'larp.exe'
+$alias = Join-Path $bin 'exoborne.exe'
+if ($env:LARP_NO_HEAP_ALIAS -ne '1') {
+    try {
+        $src = Get-Item -LiteralPath $exe
+        $needSync = -not (Test-Path -LiteralPath $alias)
+        if (-not $needSync) {
+            $dst = Get-Item -LiteralPath $alias
+            $needSync = ($dst.Length -ne $src.Length) -or ($dst.LastWriteTimeUtc -ne $src.LastWriteTimeUtc)
+        }
+        if ($needSync) {
+            $tmp = "$alias.tmp"
+            Copy-Item -LiteralPath $exe -Destination $tmp -Force
+            (Get-Item -LiteralPath $tmp).LastWriteTimeUtc = $src.LastWriteTimeUtc
+            Move-Item -LiteralPath $tmp -Destination $alias -Force
+        }
+        $exe = $alias
+    } catch {
+        # Fall back to bin\larp.exe if syncing exoborne.exe fails
+    }
+}
+Write-Host "exe:  $exe"
+$p = Start-Process -FilePath $exe -ArgumentList $args_ -NoNewWindow -PassThru `
     -RedirectStandardOutput $log -RedirectStandardError "$log.err"
 $null = $p.Handle
 $p.WaitForExit()

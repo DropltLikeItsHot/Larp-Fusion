@@ -162,6 +162,9 @@ pub(crate) fn gone(object: usize, address: usize) {
 /// `desc`, is placed: the heap and the offset. `None`: it is made with
 /// memory of its own.
 pub(crate) fn texture(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<(ID3D12Heap, u64)> {
+    if crate::cardmem::share_pool_buffers_only() || own_format(desc.Format.0) {
+        return None;
+    }
     let found = place(address, desc);
     if found.is_some() {
         COUNT[PLACED_TEXTURES].fetch_add(1, Relaxed);
@@ -307,9 +310,16 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
         spans: Vec<([usize; 2], usize, usize)>,
     }
     let one_heap = crate::hostcaps::of(&host.device).heap_tier >= D3D12_RESOURCE_HEAP_TIER_2.0;
+    let buffers_only = crate::cardmem::share_pool_buffers_only();
     let mut ones: Vec<One> = Vec::new();
     let mut by_page: HashMap<[usize; 2], Vec<usize>> = HashMap::new();
     for (&address, m) in members.range(range.0..range.1) {
+        if buffers_only && m.desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER {
+            continue;
+        }
+        if m.desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER && own_format(m.desc.Format.0) {
+            continue;
+        }
         // One the title gave no pages has no memory of the pool's.
         let mut any = false;
         for page in under(address, m.end) {
@@ -558,6 +568,21 @@ fn high_residency(host: &crate::host::Host, heap: &ID3D12Heap) {
         // SAFETY: one live heap and its priority.
         let _ = unsafe { device.SetResidencyPriority(1, objects.as_ptr(), priorities.as_ptr()) };
     }
+}
+
+/// `LARP_ALIAS_OWN`: comma/space-separated DXGI format numbers whose textures keep private
+/// memory instead of sharing the alias pool (e.g. `26` = R11G11B10_FLOAT for the water scene copy,
+/// fixing dots along water edges; Gimzzy V4.8 / clancy).
+fn own_format(format: i32) -> bool {
+    static NAMED: std::sync::OnceLock<Vec<i32>> = std::sync::OnceLock::new();
+    NAMED
+        .get_or_init(|| {
+            std::env::var("LARP_ALIAS_OWN")
+                .ok()
+                .map(|v| v.split(|c: char| c == ',' || c.is_whitespace()).filter_map(|w| w.parse().ok()).collect())
+                .unwrap_or_default()
+        })
+        .contains(&format)
 }
 
 /// Whether a pair's host copies overlap by no more than the bytes they have in common in the

@@ -137,6 +137,58 @@ enum Stop {
     Fail(ShaderError),
 }
 
+/// DXIL signature element for each hardware color export. The full-width
+/// patches can number EXPs densely across the nonzero CB_SHADER_MASK nibbles.
+/// Decide for the whole program: a compact slot can itself be a valid row.
+///
+/// The compact mapping is taken only when the exports cover exactly
+/// `mrt0..mrtN-1` for the N enabled rows (larpcity/larp #3260 by iPixzl,
+/// issue #3259: mirror makeup dark/glossy face fix).
+fn color_outputs(stage: &StageIo, outputs: &[SigElement], exports: &[Export]) -> [Option<usize>; 8] {
+    let mut direct = [None; 8];
+    let StageIo::Ps { cb_shader_mask, .. } = stage else {
+        return direct;
+    };
+    for (id, output) in outputs.iter().enumerate() {
+        if output.kind == 16
+            && let Some(row @ 0..=7) = output.row
+        {
+            direct[row as usize].get_or_insert(id);
+        }
+    }
+    let mut compact = [None; 8];
+    let mut count = 0;
+    for (row, id) in direct.iter().enumerate() {
+        if (cb_shader_mask >> (4 * row)) & 0xf != 0 {
+            let Some(id) = *id else { return direct };
+            compact[count] = Some(id);
+            count += 1;
+        }
+    }
+    let mut slots = 0u16;
+    for export in exports {
+        if let Target::Color(n @ 0..=7) = export.target {
+            slots |= 1 << n;
+        }
+    }
+    if slots == (1 << count) - 1 { compact } else { direct }
+}
+
+/// `LARP_CLAMP_HDR=1` (off by default): scrubs NaN/Inf on picture writes and
+/// clamps FP16/R11G11B10 outputs to [-60000, 60000] (Black Square Guard).
+pub fn clamp_hdr_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LARP_CLAMP_HDR").is_some_and(|v| v == "1"))
+}
+
+/// Whether the console's immediate sampler with words 0 and 2 (`SQ_IMG_SAMP_WORD0-3`) takes a
+/// point sample by rounding its scaled coordinate, from one level: its truncation bit (word 0,
+/// bit 27) clear, point magnification and minification (word 2, bits 20-23), and a point mip
+/// filter or none (word 2, bits 26-27).
+fn point_rounds(word0: u32, word2: u32) -> bool {
+    word0 & (1 << 27) == 0 && word2 >> 20 & 0xF == 0 && word2 >> 26 & 3 <= 1
+}
+
 pub(crate) fn lower(parts: &Parts) -> Result<Lowered, ShaderError> {
     let _zone = larp_tracy::zone!("shader: lower");
     let mut bad = HashMap::new();
@@ -378,6 +430,8 @@ struct Lower<'a> {
     params: HashMap<Value, (usize, u32)>,
     user_data: Option<V>,
     user_reads: BTreeMap<u32, UserData>,
+    /// DXIL output element per hardware color export slot ([`color_outputs`]).
+    color_outputs: [Option<usize>; 8],
     /// Table places the code moves halves through
     /// ([`super::HostShader::half_views`]), as lowered so far, and the
     /// accesses lowered so.
@@ -2192,6 +2246,7 @@ impl<'a> Lower<'a> {
             ray_queries: HashMap::new(),
             user_zero: None,
             user_zero_loading: false,
+            color_outputs: color_outputs(&x.native.io, &x.outputs, &x.io.exports),
         }
     }
 
@@ -4474,6 +4529,43 @@ impl<'a> Lower<'a> {
         let abs = self.s.m.bin(c, Bin::And, bits, mask);
         let inf = self.s.m.i32(0x7F80_0000);
         self.s.m.cmp(c, pred::IUGT, abs, inf)
+    }
+
+    /// Whether an f32 value is an arithmetic NaN (excluding the all-1s sentinel `0x7FFF_FFFF` / `0xFFFF_FFFF`).
+    fn is_arith_nan_f32(&mut self, f: V) -> V {
+        let c = self.cur;
+        let bits = self.as_int(f);
+        let mask = self.s.m.i32(0x7FFF_FFFF);
+        let abs = self.s.m.bin(c, Bin::And, bits, mask);
+        let inf = self.s.m.i32(0x7F80_0000);
+        let is_nan = self.s.m.cmp(c, pred::IUGT, abs, inf);
+        let not_sentinel = self.s.m.cmp(c, pred::NE, abs, mask);
+        self.s.m.bin(c, Bin::And, is_nan, not_sentinel)
+    }
+
+    /// `LARP_CLAMP_HDR=1`: a NaN written to a picture becomes 0, and with
+    /// `clamp_fp16` the value is held to [-60000, 60000] (Black Square Guard).
+    fn sanitize_hdr_f32(&mut self, x: V, clamp_fp16: bool) -> V {
+        if !clamp_hdr_enabled() {
+            return x;
+        }
+        let c = self.cur;
+        let nan = if clamp_fp16 {
+            self.is_nan_f32(x)
+        } else {
+            self.is_arith_nan_f32(x)
+        };
+        let zero = self.s.m.f32(0);
+        let mut x = self.s.m.select(c, nan, zero, x);
+        if clamp_fp16 {
+            let lo = self.s.m.f32((-60000.0f32).to_bits());
+            let hi = self.s.m.f32(60000.0f32.to_bits());
+            let under = self.s.m.cmp(c, pred::OLT, x, lo);
+            x = self.s.m.select(c, under, lo, x);
+            let over = self.s.m.cmp(c, pred::OGT, x, hi);
+            x = self.s.m.select(c, over, hi, x);
+        }
+        x
     }
 
     /// The median of three. With a NaN among them the hardware gives the
@@ -7627,6 +7719,11 @@ impl<'a> Lower<'a> {
             return Ok(());
         }
         if matches!(kind, Some(u) if u.kind == ResourceType::Srv) {
+            // For `by_hash::BOUNDED_SCALAR_READS` (mirror makeup blur #3261), computed-offset
+            // reads take a bounded raw view so OOB pairs read zero as on console.
+            if super::by_hash::current_lowering().bounded_scalar_reads && !matches!(addr, V::Const(_)) {
+                self.note_slot(src);
+            }
             let h = self.handle(site, src, false, (11, 0))?;
             // The bytes the host's raw view begins early by (`view_shift`).
             let shift = self.view_shift(src)?;
@@ -10131,8 +10228,13 @@ impl<'a> Lower<'a> {
                         x = self.s.m.bin(self.cur, Bin::LShr, x, k16);
                     }
                     let f32t = self.s.t.f32;
-                    self.s
-                        .op(self.cur, "legacyF16ToF32", Attr::ReadNone, f32t, 131, &[x])
+                    let f = self
+                        .s
+                        .op(self.cur, "legacyF16ToF32", Attr::ReadNone, f32t, 131, &[x]);
+                    self.sanitize_hdr_f32(f, true)
+                } else if self.floats.contains_key(&v) {
+                    let f = self.float_of(v)?;
+                    self.sanitize_hdr_f32(f, false)
                 } else {
                     self.float_of(v)?
                 });
@@ -10387,6 +10489,56 @@ impl<'a> Lower<'a> {
                     }
                 }
             }
+            // For `by_hash::ROUNDED_POINT_SAMPLES` (larpcity/larp PR 4426: sun shadow
+            // min/max pyramid on NVIDIA), nudge point-sample coordinates up by 1/128 texel.
+            if op == 62
+                && super::by_hash::current_lowering().rounded_points
+                && !*unorm
+                && kind != 5
+                && let Source::Constant(w) = ss
+                && let [w0, w1, w2, w3, ..] = w[..]
+                && point_rounds(w0, w2)
+            {
+                let (i32t, f32t) = (self.s.t.i32, self.s.t.f32);
+                let dims = self.s.m.named_struct("dx.types.Dimensions", vec![i32t; 4]);
+                let zero = self.s.m.i32(0);
+                let sampler = super::StaticSampler::from_words([w0, w1, w2, w3]);
+                let named_level = name == "image_sample_l";
+                let mip = if sampler.max_lod == 0.0 && sampler.min_lod == 0.0
+                    || !named_level && sampler.mip_lod_bias <= 0.0 && sampler.min_lod == 0.0
+                {
+                    zero
+                } else {
+                    let bias = self.s.m.f32(sampler.mip_lod_bias.to_bits());
+                    let biased = if named_level {
+                        let lod = addr_packed(self, coord_base, coords)?;
+                        let lod = to_float(self, lod);
+                        self.s.m.bin(c, Bin::Add, lod, bias)
+                    } else {
+                        bias
+                    };
+                    let hi = self.s.m.f32(sampler.max_lod.to_bits());
+                    let lo = self.s.m.f32(sampler.min_lod.to_bits());
+                    let lod = self.binary(36, biased, hi); // min
+                    let lod = self.binary(35, lod, lo); // max
+                    let half = self.s.m.f32(0.5f32.to_bits());
+                    let lod = self.s.m.bin(c, Bin::Add, lod, half);
+                    let mip = self.s.m.cast(c, Cast::FpToUi, lod, i32t);
+                    let base = self.s.op(c, "getDimensions", Attr::ReadOnly, dims, 72, &[h, zero]);
+                    let levels = self.s.m.extract(c, base, 3);
+                    let one = self.s.m.i32(1);
+                    let last = self.s.m.bin(c, Bin::Sub, levels, one);
+                    self.s.op(c, "binary.i32", Attr::ReadNone, i32t, 40, &[mip, last]) // UMin
+                };
+                let d = self.s.op(c, "getDimensions", Attr::ReadOnly, dims, 72, &[h, mip]);
+                let step = self.s.m.f32((1.0f32 / 128.0).to_bits());
+                for (k, slot) in cs.iter_mut().enumerate().take(spatial) {
+                    let n = self.s.m.extract(c, d, k as u32);
+                    let n = self.s.m.cast(c, Cast::UiToFp, n, f32t);
+                    let by = self.s.m.bin(c, Bin::SDiv, step, n);
+                    *slot = self.s.m.bin(c, Bin::Add, *slot, by);
+                }
+            }
             let mut args = vec![h, sh];
             args.extend(&cs);
             let clamp = if has_cl {
@@ -10477,10 +10629,8 @@ impl<'a> Lower<'a> {
                     // A cube with explicit gradients: the host wants them
                     // as changes of the direction, the console gives the
                     // changes of the face coordinates (the face is one
-                    // unit wide). The level they select is taken from the
-                    // longer of the two, in texels, and sampled directly.
-                    // shortcut: no anisotropic filtering for these samples
-                    // (the longer axis alone decides the level).
+                    // unit wide). Keep the isotropic footprint for both
+                    // instructions: the longer axis decides the level.
                     let mut len = [fu; 2];
                     for (axis, slot) in len.iter_mut().enumerate() {
                         let mut sum = self.s.m.f32(0);
@@ -10493,22 +10643,34 @@ impl<'a> Lower<'a> {
                         *slot = self.unary(24, sum); // square root
                     }
                     let longer = self.binary(35, len[0], len[1]); // maximum
-                    let i32t = self.s.t.i32;
-                    let dims = self.s.m.named_struct("dx.types.Dimensions", vec![i32t; 4]);
-                    let z = self.s.m.i32(0);
-                    let d = self
-                        .s
-                        .op(c, "getDimensions", Attr::ReadOnly, dims, 72, &[h, z]);
-                    let width = self.s.m.extract(c, d, 0);
-                    let width = self.s.m.cast(c, Cast::UiToFp, width, self.s.t.f32);
-                    let texels = self.s.m.bin(c, Bin::Mul, longer, width);
-                    // DXIL unary opcode 23 (`Log`) is base-2 log (`log2`); a
-                    // length of 0 gives minus infinity, which the sampler
-                    // clamps to level 0.
-                    let lod = self.unary(23, texels);
                     args.extend(&os);
-                    args.push(lod);
-                    Some(("sampleLevel.f32", 62))
+                    if has_cl {
+                        // SampleLevel adds the sampler's bias after its argument and
+                        // takes no least level, so a level clamped here was then
+                        // biased below it. SampleGrad preserves the instruction's
+                        // min-LOD clamp under sharpness bias (from Legend / Gimzzy V4.8).
+                        let face = addr_packed(self, coord_base, 2)?;
+                        let face = to_float(self, face);
+                        args.extend(self.cube_lod_gradients(face, longer));
+                        args.push(clamp);
+                        Some(("sampleGrad.f32", 63))
+                    } else {
+                        let i32t = self.s.t.i32;
+                        let dims = self.s.m.named_struct("dx.types.Dimensions", vec![i32t; 4]);
+                        let z = self.s.m.i32(0);
+                        let d = self
+                            .s
+                            .op(c, "getDimensions", Attr::ReadOnly, dims, 72, &[h, z]);
+                        let width = self.s.m.extract(c, d, 0);
+                        let width = self.s.m.cast(c, Cast::UiToFp, width, self.s.t.f32);
+                        let texels = self.s.m.bin(c, Bin::Mul, longer, width);
+                        // DXIL unary opcode 23 (`Log`) is base-2 log (`log2`); a
+                        // length of 0 gives minus infinity, which the sampler
+                        // clamps to level 0.
+                        let lod = self.unary(23, texels);
+                        args.push(lod);
+                        Some(("sampleLevel.f32", 62))
+                    }
                 }
                 63 => {
                     let mut g = vec![fu; 6];
@@ -10806,6 +10968,26 @@ impl<'a> Lower<'a> {
             }
         }
         saw_int
+    }
+
+    /// Two perpendicular direction derivatives of one length, for a cube sample's
+    /// isotropic footprint (preserves min-LOD clamp under sharpness bias).
+    fn cube_lod_gradients(&mut self, face: V, length: V) -> [V; 6] {
+        let c = self.cur;
+        let zero = self.s.m.f32(0);
+        let two = self.s.m.f32(2.0f32.to_bits());
+        let four = self.s.m.f32(4.0f32.to_bits());
+        let d = self.s.m.bin(c, Bin::Mul, length, two);
+        let x = self.s.m.cmp(c, pred::OLT, face, two);
+        let xy = self.s.m.cmp(c, pred::OLT, face, four);
+        [
+            self.s.m.select(c, x, zero, d),
+            self.s.m.select(c, x, d, zero),
+            zero,
+            zero,
+            self.s.m.select(c, xy, zero, d),
+            self.s.m.select(c, xy, d, zero),
+        ]
     }
 
     /// The direction a cube sample's face coordinates stand for: the
@@ -11536,10 +11718,10 @@ impl<'a> Lower<'a> {
                 break;
             }
             let found = match e.target {
-                Target::Color(n) => outputs
-                    .iter()
-                    .position(|o| o.kind == 16 && o.row == Some(u32::from(n)))
-                    .map(|id| (id, ch)),
+                Target::Color(n) => self
+                    .color_outputs
+                    .get(usize::from(n))
+                    .and_then(|&id| id.map(|id| (id, ch))),
                 Target::Position(0) => by_kind(3).map(|id| (id, ch)),
                 Target::Depth => match ch {
                     0 => by_kind(17)
@@ -11666,6 +11848,7 @@ impl<'a> Lower<'a> {
                 _ => (".i32", x),
             };
             let x = if target { self.colour_guard(x) } else { x };
+            let x = if target { self.sanitize_hdr_f32(x, true) } else { x };
             if target {
                 // (`LARP_NAN_COUNT`: `lower/nancount.rs`)
                 self.count_nans(&[x]);

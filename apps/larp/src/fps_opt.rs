@@ -81,12 +81,6 @@ const RUNTIME_OPTS: &[(&str, &str)] = &[
     ("LARP_SCOPED_COPY_BARRIER", "1"),
     ("LARP_BATCH_TRANSITIONS", "1"),
     ("LARP_FUSED_COMPOSITE", "1"),
-    // Gimzzy Larp V4.7 base-plane firefly/speckle filter & crisp PostFX defaults (each per-program
-    // keyed so the global shader cache stays 100% compatible; set any to 0 to re-enable)
-    ("LARP_SPECKLE_FILTER", "1"),
-    ("LARP_NO_DOF", "1"),
-    ("LARP_NO_VIGNETTE", "1"),
-    ("LARP_NO_AIM_VIGNETTE", "1"),
 ];
 
 /// Bit-exact shader translation optimizations (fewer GPU instructions / lower register pressure,
@@ -161,7 +155,7 @@ pub(crate) unsafe fn apply() {
     tracing::info!(
         applied,
         shader_opt,
-        "fps_opt: applied visually-identical Larp-Fusion 1.0.0 FPS optimizations (LARP_FPS_OPT=0 disables; LARP_FPS_SHADER_OPT=1 opts into shader-keyed opts)"
+        "fps_opt: applied visually-identical Larp-Fusion 1.1 FPS optimizations (LARP_FPS_OPT=0 disables; LARP_FPS_SHADER_OPT=1 opts into shader-keyed opts)"
     );
 }
 

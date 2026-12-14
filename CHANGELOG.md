@@ -1,5 +1,48 @@
 ﻿# Larp-Fusion changelog
 
+## 1.1.0 (Larp-Fusion 1.1 — Larp-Fusion 1.0.0 + GimzzyLarp V4.8 Graphics, Shader Replacements, Live F10 Controls & 2048 MiB+ Launcher)
+- **GimzzyLarp V4.8 Shader Translator & Rendering Fixes:**
+  - **Mirror makeup dark/glossy face fix (`CB_SHADER_MASK` + `BOUNDED_SCALAR_READS`, larpcity #3260/#3261):** remaps
+    densely-numbered pixel shader exports across enabled `CB_SHADER_MASK` nibbles and uses bounded raw SRV views for
+    computed-offset blur reads so decoration weights past the 16-byte view return 0.
+  - **Sun-shadow min/max pyramid point-sampling fix (`ROUNDED_POINT_SAMPLES`, larpcity PR #4426):** fixes NVIDIA
+    subtexel edge truncation in `CS_MinMaxGenerateMipMaps` (`0x52a86f2c41d1882b`) to eliminate dark 16×16 tiles on
+    sunlit ground.
+  - **Cube-map min-LOD preservation under sharpness bias (`crates/larp-shader/src/emit/lower.rs`):** switches clamped
+    cube-map gradient samples to `SampleGrad` with isotropic direction derivatives so sharpness bias never drops below
+    the requested minimum mip level.
+  - **Unfiltered plain point samplers (`crates/larp-gpu/src/sampler.rs`):** 1× `ANISO_POINT` console samplers now emit
+    true D3D12 point filters instead of anisotropic filters that blended neighbouring texels and forced linear mips.
+  - **Water culling GPU-fault fix (`crates/larp-shader/src/emit/by_hash/idle_lds_reads.rs`):** adds
+    `CS_CullWaterPatchesUsingCalmingInfo` (`0xcbf9b65f2249ba96`) to guarded idle LDS reads.
+  - **Sky/cloud squares fix (`crates/larp-gpu/src/descriptor/host.rs`, `LARP_VIEW_SLACK`):** extends typed buffer SRVs
+    and UAVs by 4 KiB within the host copy so fog's ray-tile list no longer drops open-sky tiles while turning.
+  - **Long-session VRAM over-target cleanup (`crates/larp-gpu/src/mips.rs`, `LARP_KEPT_OVER_DROP`):** drops up to
+    64 MiB/frame of kept textures while card memory exceeds target even when heap holes exist between live textures.
+  - **Black Square Guard (`LARP_CLAMP_HDR=1`), Water Colour Fix (`LARP_ALIAS_SHARE=buffers`), and Water Dot Fix
+    (`LARP_ALIAS_OWN=26`)** ported and exposed in both F10 and the launcher.
+- **GimzzyLarp V4.8 Compiled HLSL Shader Replacements (merged with Larp-Fusion HDR/Atlas/NoVig `.dxil`s):**
+  - **Cutout tree/foliage texture alpha in RT sunlight (`leaf_alpha.hlsli`)** so RT sunlight no longer casts solid
+    rectangular block shadows under trees.
+  - **Frame Generation glass/water/glossy flicker fixes** (ray-query negative `TMin` clamp `35746f06`, local-shadow
+    denoise ballot fix `62785bee`, cascade-shadow UINT scalar fix `11db1ace`) + two V4.8 shadow shader fixes +
+    `1aa247ed3653b616` water tile list replacement.
+- **Live F10 & Launcher Picture Controls:**
+  - **Luma Sharpen**, **Vibrance**, and **V4.7/V4.8 Speckle Filter** are now live-adjustable in F10 (zero restart)
+    and synced two-way with `larp-launcher.exe`.
+  - **Anisotropic 16×**, **Black Square Guard**, **Water Colour Fix**, **Water Dot Fix**, and **PostFX toggles**
+    (DoF, Vignette, Aim Vignette, Lens Flare) selectable in F10 / `settings.ini`.
+- **Automatic 2048 MiB+ NVIDIA Shader Heap Launcher (`launcher/Launcher.cs`, `package/bin/launch.ps1`, `nvprofile.rs`):**
+  - `larp-launcher.exe` now automatically syncs `bin\larp.exe` → `bin\exoborne.exe` and runs `bin\exoborne.exe` for
+    Play, Precompile, and `nvprofile`, activating NVIDIA's built-in 2048 MiB shader heap profile (`0x80000000`) with
+    zero admin rights instead of `larp.exe`'s 512 MiB default.
+  - Added **NVIDIA shader heap** selector in Launcher > Advanced (`2048 MB auto`, `3072 MB`, `4095 MB`) + `nvprofile --mb <MB>`
+    support (`LARP_SHADER_HEAP_MB`) for users with admin privileges.
+- **Retains 100% of Larp-Fusion 1.0.0's performance & Ultra RT stack:** all 69 visually identical `LARP_FPS_OPT`
+  optimizations, `LARP_COPY_SCATTER=2`, zero-alloc `scatter::paint`, Ultra GI div-by-zero & 12×16 LDS reflection cache
+  fixes, Ultra RT 2.0 (`rt_clarity`, `gi_high_plus`), RenoDRT HDR tone mapping, real game exposure for DLSS RR
+  (`upscaler_auto_exposure = off`), and `x86-64-v3` + fat LTO codegen.
+
 ## 1.0.0 (Larp-Fusion — DILIH 1.3.2 + Nerr 5.2 + Gimzzy V4.7 + Ultra/FPS Tuning)
 - **Rebranded to Larp-Fusion 1.0.0:** updated window title, F9/F10 overlay branding (`larp-fusion` / `SETTINGS · 1.0.0`),
   launcher title/version, and release packaging while keeping 100% shader-cache compatibility (`a860a7199be28fdb`) with

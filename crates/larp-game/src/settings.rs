@@ -48,6 +48,19 @@ pub enum Target {
     UpscalerAutoExposure,
     /// Live exposure brightness offset in EV (`larp_gpu::planes`): -2.0 to +2.0.
     Exposure,
+    /// Live Luma Sharpen post-composite pass (`larp_gpu::postfx`): 0.0 (off) to 3.0.
+    LumaSharpen,
+    /// Live Vibrance post-composite pass (`larp_gpu::postfx`): -1.0 to +1.0 (0.0 off).
+    Vibrance,
+    /// Live base-plane firefly/speckle filter (`larp_gpu::planes`): 0 off, 1 on.
+    SpeckleFilter,
+    /// Startup picture/artifact env switch read from `settings.ini` ahead of GPU/shader init.
+    StartupSwitch {
+        var: &'static str,
+        on_val: &'static str,
+        off_val: &'static str,
+        default_on: bool,
+    },
     /// The radar on a native ultrawide output (`larp_gpu::hud_layout`):
     /// 0 centered with the rest of the HUD, 1 at the screen's left edge.
     HudPlacement,
@@ -265,6 +278,11 @@ impl Target {
             Target::Sharpening => Some("off"),
             Target::UpscalerAutoExposure => Some("off: the game's exposure"),
             Target::Exposure => Some("0.0 EV"),
+            Target::LumaSharpen => Some("off"),
+            Target::Vibrance => Some("off"),
+            Target::SpeckleFilter => Some("on"),
+            Target::StartupSwitch { default_on: true, .. } => Some("on"),
+            Target::StartupSwitch { default_on: false, .. } => Some("off"),
             Target::HudPlacement => Some("centered"),
             Target::HudScale => Some("100%"),
             Target::Reflex => Some("off; on with frame generation"),
@@ -336,6 +354,10 @@ impl Target {
             | Target::HudPlacement
             | Target::HudScale
             | Target::Exposure
+            | Target::LumaSharpen
+            | Target::Vibrance
+            | Target::SpeckleFilter
+            | Target::StartupSwitch { .. }
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
@@ -631,7 +653,10 @@ impl Setting {
             _ => {}
         }
         match self.key {
-            "resolution" | "frame_rate" | "sync_interval" | "desired_fps" | "exposure" | "gamma" | "hud_placement" | "hud_scale"
+            "resolution" | "frame_rate" | "sync_interval" | "desired_fps" | "exposure" | "luma_sharpen" | "vibrance"
+            | "speckle_filter" | "anisotropy_16x" | "clamp_hdr" | "water_colour_fix" | "water_dot_fix"
+            | "remove_dof" | "remove_vignette" | "remove_aim_vignette" | "remove_lens_flare"
+            | "gamma" | "hud_placement" | "hud_scale"
             | "first_person" | "prepare_shaders" | "motion_blur" | "motion_blur_limit" | "motion_blur_scale" | "monitor" | "frame_cap"
             | "frame_pacing" => Topic::Display,
             "hdr_tonemap" | "hdr_peak_nits" | "hdr_game_nits" | "hdr_black_floor" | "hdr_highlights" | "hdr_shadows" | "hdr_contrast" | "hdr_saturation" | "hdr_vignette" => Topic::Display,
@@ -1089,6 +1114,132 @@ pub const SETTINGS: &[Setting] = &[
         ],
         when: When::Now,
         env: Some("LARP_EXPOSURE"),
+    },
+    Setting {
+        key: "luma_sharpen",
+        page: Page::Picture,
+        label: "Luma sharpen",
+        about: "Live post-composite luminance sharpening (Gimzzy V4.8 / SweetFX LumaSharpen). Sharpens edges cleanly without colour halos. Works immediately without restarting.",
+        target: Target::LumaSharpen,
+        choices: &[
+            c("off", 0.0),
+            c("0.35", 0.35),
+            c("0.65", 0.65),
+            c("1.0", 1.0),
+            c("1.5", 1.5),
+            c("2.0", 2.0),
+            c("3.0", 3.0),
+        ],
+        when: When::Now,
+        env: Some("LARP_LUMASHARPEN"),
+    },
+    Setting {
+        key: "vibrance",
+        page: Page::Picture,
+        label: "Vibrance",
+        about: "Live post-composite colour vibrance (Gimzzy V4.8): boosts muted colours while preserving skin tones and already-saturated hues. Works immediately without restarting.",
+        target: Target::Vibrance,
+        choices: &[
+            c("-0.5", -0.5),
+            c("-0.25", -0.25),
+            c("off", 0.0),
+            c("+0.15", 0.15),
+            c("+0.30", 0.3),
+            c("+0.50", 0.5),
+            c("+0.75", 0.75),
+        ],
+        when: When::Now,
+        env: Some("LARP_VIBRANCE"),
+    },
+    Setting {
+        key: "speckle_filter",
+        page: Page::Picture,
+        label: "Speckle filter",
+        about: "Live V4.7/V4.8 base-plane firefly/speckle filter: cleans lone bright or dark dots in reflections, glass, and dark rooms using the brightest neighbour's true colour. On by default.",
+        target: Target::SpeckleFilter,
+        choices: &[c("on", 1.0), c("off", 0.0)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "anisotropy_16x",
+        page: Page::Picture,
+        label: "Anisotropic filtering 16x",
+        about: "Forces 16x anisotropic filtering on all anisotropic samplers for sharper roads, shores, and angled surfaces (point/bilinear samplers left untouched). Takes effect at the next start.",
+        target: Target::StartupSwitch { var: "LARP_ANISO_16", on_val: "1", off_val: "0", default_on: false },
+        choices: &[c("off", 0.0), c("16x", 1.0)],
+        when: When::Restart("samplers and root signatures are built at startup"),
+        env: None,
+    },
+    Setting {
+        key: "clamp_hdr",
+        page: Page::Picture,
+        label: "Black square guard",
+        about: "Gimzzy V4.8 Black Square Guard (LARP_CLAMP_HDR=1): scrubs NaN/Inf from shader picture writes so broken numbers do not spread as black squares in blurs or denoisers. Takes effect at the next start (rebuilds shader cache).",
+        target: Target::StartupSwitch { var: "LARP_CLAMP_HDR", on_val: "1", off_val: "0", default_on: false },
+        choices: SWITCH,
+        when: When::Restart("applied during shader translation"),
+        env: None,
+    },
+    Setting {
+        key: "water_colour_fix",
+        page: Page::Picture,
+        label: "Water colour fix",
+        about: "Gimzzy V4.8 Water colour fix (LARP_ALIAS_SHARE=buffers): keeps all textures out of the shared alias heap to eliminate coloured lines along water edges. Uses slightly more VRAM. Takes effect at the next start.",
+        target: Target::StartupSwitch { var: "LARP_ALIAS_SHARE", on_val: "buffers", off_val: "", default_on: false },
+        choices: SWITCH,
+        when: When::Restart("alias pool sharing is fixed at startup"),
+        env: None,
+    },
+    Setting {
+        key: "water_dot_fix",
+        page: Page::Picture,
+        label: "Water dot fix",
+        about: "Gimzzy V4.8 Water dot fix (LARP_ALIAS_OWN=26): gives the R11G11B10 scene copy read by water its own private video memory to eliminate dots along waterlines. Lighter than Water colour fix. Takes effect at the next start.",
+        target: Target::StartupSwitch { var: "LARP_ALIAS_OWN", on_val: "26", off_val: "", default_on: false },
+        choices: SWITCH,
+        when: When::Restart("alias pool placement is fixed at startup"),
+        env: None,
+    },
+    Setting {
+        key: "remove_dof",
+        page: Page::Picture,
+        label: "Remove depth of field",
+        about: "Removes depth-of-field blur for a sharper image (on by default in Larp-Fusion). Takes effect at the next start.",
+        target: Target::StartupSwitch { var: "LARP_NO_DOF", on_val: "1", off_val: "0", default_on: true },
+        choices: &[c("on", 1.0), c("off", 0.0)],
+        when: When::Restart("applied to PostFX shaders at startup"),
+        env: None,
+    },
+    Setting {
+        key: "remove_vignette",
+        page: Page::Picture,
+        label: "Remove vignette",
+        about: "Removes darkened screen corners and edges (on by default in Larp-Fusion). Takes effect at the next start.",
+        target: Target::StartupSwitch { var: "LARP_NO_VIGNETTE", on_val: "1", off_val: "0", default_on: true },
+        choices: &[c("on", 1.0), c("off", 0.0)],
+        when: When::Restart("applied to composite shaders at startup"),
+        env: None,
+    },
+    Setting {
+        key: "remove_aim_vignette",
+        page: Page::Picture,
+        label: "Remove aim/sprint vignette",
+        about: "Removes dark screen edges when aiming or sprinting (on by default in Larp-Fusion). Takes effect at the next start.",
+        target: Target::StartupSwitch { var: "LARP_NO_AIM_VIGNETTE", on_val: "1", off_val: "0", default_on: true },
+        choices: &[c("on", 1.0), c("off", 0.0)],
+        when: When::Restart("applied to PostFX hooks at startup"),
+        env: None,
+    },
+    Setting {
+        key: "remove_lens_flare",
+        page: Page::Picture,
+        label: "Remove lens flare",
+        about: "Removes sun and bright-light lens flare ghosts and glare passes. Takes effect at the next start.",
+        target: Target::StartupSwitch { var: "LARP_NO_LENS_FLARE", on_val: "1", off_val: "0", default_on: false },
+        choices: SWITCH,
+        when: When::Restart("applied to lens flare shaders at startup"),
+        env: None,
     },
     Setting {
         key: "frame_generation",

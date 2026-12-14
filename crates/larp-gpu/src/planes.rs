@@ -25,7 +25,7 @@
 //! Not read in the title: the blend its own one-plane path uses for the
 //! same picture.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::RECT;
@@ -190,25 +190,32 @@ pub(crate) fn area_filter() -> u32 {
     if on { 4 } else { 0 }
 }
 
-/// Live scene speckle/firefly filter (`LARP_SPECKLE_FILTER=1` by default in `fps_opt`).
-static SPECKLE_FILTER: AtomicBool = AtomicBool::new(false);
+/// Live scene speckle/firefly filter (`0` = env default, `1` = off, `2` = on).
+static SPECKLE_FILTER: AtomicU8 = AtomicU8::new(0);
 
-/// Sets the live scene speckle filter.
-pub fn ask_speckle_filter(on: bool) {
-    SPECKLE_FILTER.store(on, Ordering::Relaxed);
+/// Sets the live scene speckle filter (`None` restores `LARP_SPECKLE_FILTER` env default).
+pub fn ask_speckle_filter(on: Option<bool>) {
+    SPECKLE_FILTER.store(match on { None => 0, Some(false) => 1, Some(true) => 2 }, Ordering::Relaxed);
 }
 
-/// Whether the scene speckle/firefly filter is active (`ask_speckle_filter` or `LARP_SPECKLE_FILTER=1`).
+pub fn speckle_filter_status() -> String {
+    if speckle_filter_active() { "on".into() } else { "off".into() }
+}
+
+/// Whether the scene speckle/firefly filter is active (`ask_speckle_filter` or `LARP_SPECKLE_FILTER`;
+/// defaults to on in Larp-Fusion 1.1 unless disabled via `LARP_SPECKLE_FILTER=0` or F10 `speckle_filter = off`).
 pub(crate) fn speckle_filter_active() -> bool {
-    if SPECKLE_FILTER.load(Ordering::Relaxed) {
-        return true;
+    match SPECKLE_FILTER.load(Ordering::Relaxed) {
+        1 => return false,
+        2 => return true,
+        _ => {}
     }
     static ENV: OnceLock<bool> = OnceLock::new();
     *ENV.get_or_init(|| {
         std::env::var("LARP_SPECKLE_FILTER")
             .ok()
             .map(|v| v.trim().to_ascii_lowercase())
-            .is_some_and(|v| v == "1" || v == "on" || v == "true")
+            .map_or(true, |v| !matches!(v.as_str(), "0" | "off" | "false" | "no"))
     })
 }
 

@@ -2,19 +2,23 @@
 
 **Larp-Fusion** runs the Xbox Series version of the game on Windows PCs. It is a hybrid compatibility layer built on
 **larp-dilih 1.3.2** (DropItLikeItsHot) and **CNF's larp**, fusing 69 visually identical performance optimizations with
-**Nerr 5.2** Ultra GI / reflection / anti-stutter fixes and **Gimzzy Larp V4.7 / larp-frontier RC9** sharpness, hair,
-water, and anti-hitch fixes — while remaining **100% compatible with existing warmed shader caches (`a860a7199be28fdb`)**.
+**Nerr 5.2** Ultra GI / reflection / anti-stutter fixes and **Gimzzy Larp V4.8 / larp-frontier RC9** graphics, shader
+replacement, sharpness, hair, water, VRAM, and anti-hitch fixes — plus automatic **2048 MiB+ NVIDIA shader heap** launch
+(`bin\exoborne.exe`) with zero admin rights.
 
-**Current version: 1.0.0.** Changes: [CHANGELOG.md](CHANGELOG.md). Known problems: [ISSUES.md](ISSUES.md). Credits & upstream attributions: [CREDITS.md](CREDITS.md).
+**Current version: 1.1.0.** Changes: [CHANGELOG.md](CHANGELOG.md). Known problems: [ISSUES.md](ISSUES.md). Credits & upstream attributions: [CREDITS.md](CREDITS.md).
 
 **This repository and the release contain no game files, code or assets.** You need your own copy of the game
 (the Xbox Series files). Larp-Fusion is not affiliated with or endorsed by the game's developer or publisher.
 
-## Highlights in Larp-Fusion v1.0.0
-- **Performance (`LARP_FPS_OPT=1` on by default, `=0` disables):** 69 conflict-free CPU, memory, barrier, Loom, Atlas v2, zero-alloc compute scatter, DirectStorage, RT structure cache (`LARP_RT_STRUCT_CACHE=1`), and `libdeflate` optimizations, compiled natively for `x86-64-v3` with fat LTO and `codegen-units = 1`.
-- **Ultra Graphics & Reflection Fixes (Nerr 5.2 / phys1ks):** Ultra GI `[1,1,1,1]` reflection division-by-zero fix (`LARP_GI_ULTRA_FIX`), full-resolution temporal & spatial reflection LDS expansion (eliminates purple/cyan vertical bands & disco artifacts), Ultra RT/BVH unlocked directly in F10 and the launcher, and 4 ms live-draw PSO wait budget (`LARP_PIPELINE_WAIT_MS=4`).
-- **Sharpness, Hair, Water & Anti-Hitch Fixes (Gimzzy V4.7 / larp-frontier RC9 / vodka v0.5.3):** Per-Monitor V2 DPI awareness (eliminates DWM window scaling blur on 4K/HiDPI), GI Ultra full-res water reflection fix (`9a33a94e`), pool-heap alias overlap guard (`LARP_ALIAS_OVERLAP_LIMIT`, PR #1816), luma-based despeckle filter (`LARP_SPECKLE_FILTER=1`), hair tile shadows at `rt_local_shadows = low` (`LARP_HAIR_TILE_SHADOWS=1` — keeps backlit hair dark and shadowed without #244 black 16×16 lamp-shadow blocks), placed small GPU buffers (`LARP_SMALL_BUFFERS_PLACED`), startup NVIDIA DXCache pre-open (`LARP_DRIVER_CACHE_OPEN`), smooth pacing (`LARP_EVEN_PACING=1`, `LARP_FG_PACE_SMOOTH=1`), and crisp PostFX defaults (`LARP_NO_DOF=1`, `LARP_NO_VIGNETTE=1`, `LARP_NO_AIM_VIGNETTE=1`; set any to `0` to re-enable).
-- **Recommended 4K Ultra setup (RTX 40/50):** `frame_generator = skodar` + `frame_pacing = smooth`, `rt_local_shadows = low`, `rt_dynamic_shadows = off`, and leave `water_quality` / `volumetrics_quality` unset so the console's level-4 ocean colors stay active.
+## Highlights in Larp-Fusion v1.1.0
+- **Gimzzy Larp V4.8 Graphics & Shader Upgrades (Full Visual Fidelity):**
+  - **Cutout tree/foliage texture alpha in RT sunlight** (`leaf_alpha.hlsli` compiled into `bin\shader-replace`) — eliminates solid rectangular tree shadows.
+  - **Frame Generation glass, water, bottle & glossy flicker fixes** (ray-query negative `TMin` clamp, local-shadow denoise ballot fix, cascade-shadow UINT scalar fix) + V4.8 shadow shader fixes & `1aa247ed3653b616` water tile list replacement (merged with Larp-Fusion's RenoDRT HDR / shadow atlas / no-vignette variants).
+  - **Mirror makeup dark/glossy face fix** (`CB_SHADER_MASK` + `BOUNDED_SCALAR_READS`, larpcity #3260/#3261), **sun-shadow min/max point-sampling fix** (`ROUNDED_POINT_SAMPLES`, #4426 — fixes dark 16×16 sunlit ground tiles), **cube-map min-LOD preservation** under sharpness bias, **unfiltered plain point samplers**, **water-culling LDS fault fix**, **sky/cloud squares fix** (`LARP_VIEW_SLACK`), and **long-session VRAM over-target cleanup** (`LARP_KEPT_OVER_DROP`).
+- **Live F10 & Launcher Picture Controls:** Live (zero restart) **Luma Sharpen**, **Vibrance**, **Speckle Filter**, and **Exposure (EV)**, plus startup toggles for **Anisotropic 16×**, **Black Square Guard (`clamp_hdr`)**, **Water Colour Fix**, **Water Dot Fix**, and **PostFX toggles** (DoF, Vignette, Aim Vignette, Lens Flare).
+- **Automatic 2048 MiB+ NVIDIA Shader Heap (`bin\exoborne.exe`, Zero Admin):** Both `larp-launcher.exe` and `series-x.cmd`/`series-s.cmd` automatically sync and launch `bin\exoborne.exe` to activate NVIDIA's predefined 2048 MiB shader heap (`0x80000000`) with zero admin rights (instead of `larp.exe`'s 512 MiB default), plus optional **3072 MB / 4095 MB** admin override (`LARP_SHADER_HEAP_MB` / `nvprofile --mb`) in Launcher > Advanced.
+- **Full Larp-Fusion 1.0.0 Performance & Ultra RT Stack Preserved:** `LARP_FPS_OPT=1` (69 conflict-free CPU, memory, barrier, Loom, Atlas v2, zero-alloc compute scatter `LARP_COPY_SCATTER=2`, DirectStorage, RT structure cache, `libdeflate`, `x86-64-v3` + fat LTO), Nerr 5.2 Ultra GI div-by-zero & 12×16 LDS reflection cache fixes, Ultra RT 2.0 (`rt_clarity`, `gi_high_plus`), built-in RenoDRT HDR tone mapping, real game exposure for DLSS RR (`upscaler_auto_exposure = off`), hair tile shadows at `rt_local_shadows = low`, and Per-Monitor V2 DPI scaling.
 
 - [What you need](#what-you-need)
 - [Quick start](#quick-start)

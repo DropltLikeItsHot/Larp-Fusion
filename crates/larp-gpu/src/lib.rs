@@ -176,7 +176,7 @@ pub mod shader_cache;
 pub mod cache_prune;
 pub mod shader_replace;
 pub mod sharpen;
-mod postfx;
+pub mod postfx;
 mod memory;
 mod shadow;
 mod safecopy;
