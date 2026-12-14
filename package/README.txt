@@ -1,22 +1,21 @@
-Larp-Fusion 1.1: Hybrid Xbox Series compatibility layer combining Larp-Fusion 1.0.0 (DILIH 1.3.2 + Nerr 5.2 Ultra GI + 69 visually identical FPS optimizations + Ultra RT 2.0 + RenoDRT HDR) with GimzzyLarp V4.8 graphics, shader, water, shadow, and VRAM upgrades.
+Larp-Fusion 1.2 (Pre-release): Graphics & Water Update — Shoreline Fringe & Waterline Dot Fixes, Live Pre-HUD Cinematic Grading & Micro-Clarity, 16x AF, Live Draw Distance & Mip Bias, DLSS Presets, Heat Haze & Dark Edges Toggles, Automatic 2048 MiB+ Shader Heap, and all 69 FPS Optimizations.
 BUILD.txt says what is in this build. You need your own copy of the game; nothing of it is in here.
 
 New here? Read HOW-TO-PLAY.txt first.
 
-What is new in Larp-Fusion 1.1 (full list in CHANGELOG.md)
-- Graphics & Shader Fixes (Gimzzy V4.8 + Nerr 5.2):
-  - Cutout tree/foliage texture alpha in RT sunlight (`leaf_alpha.hlsli`) — no more solid rectangular tree shadows.
-  - Updated HLSL->DXIL replacement shaders with FG glass/water/glossy flicker fixes (ray-query TMin clamp, local-shadow denoise ballot fix, cascade-shadow UINT scalar fix) and water tile list replacement (`1aa247ed3653b616`).
-  - Mirror makeup dark/glossy face fix (`CB_SHADER_MASK` + `BOUNDED_SCALAR_READS`, #3260/#3261).
-  - Sun-shadow min/max pyramid point-sampling fix (`ROUNDED_POINT_SAMPLES`, #4426 — removes dark 16x16 sunlit ground tiles).
-  - Cube-map min-LOD preservation under sharpness bias, unfiltered plain point samplers, and water culling LDS fault fix.
-  - Sky/cloud squares fix when panning (`LARP_VIEW_SLACK`), plus long-session VRAM over-target cleanup (`LARP_KEPT_OVER_DROP`).
-- Live F10 & Launcher Picture Controls:
-  - Live (no restart) Luma Sharpen, Vibrance, Exposure, and V4.7/V4.8 Speckle Filter in F10 > Display and the launcher.
-  - Anisotropic 16x, Black Square Guard (`clamp_hdr`), Water Colour Fix (`water_colour_fix`), Water Dot Fix (`water_dot_fix`), and PostFX toggles (DoF, Vignette, Aim Vignette, Lens Flare).
-  - Retains Ultra RT 2.0 (`rt_clarity`, `gi_high_plus`), Ultra GI div-by-zero & 12x16 LDS reflection cache fixes, RenoDRT HDR tone mapping, real game exposure for DLSS RR (`upscaler_auto_exposure = off`), and all 69 visually identical FPS optimizations (`LARP_FPS_OPT=1`).
-- Automatic 2048 MiB+ NVIDIA Shader Heap (Zero Admin):
-  - Both larp-launcher.exe and series-x.cmd/series-s.cmd automatically sync and launch bin\exoborne.exe, activating NVIDIA's built-in 2048 MiB shader heap profile (`0x80000000`) with zero admin rights (instead of larp.exe's 512 MiB default), plus optional 3072/4095 MiB override (`LARP_SHADER_HEAP_MB`) when admin is available.
+What is new in Larp-Fusion 1.2 (full list in CHANGELOG.md)
+- Water Graphics Fixes:
+  - Shoreline blue-fringe separation (poolheap.rs, vodka PR #443): keeps partially overlapping RGBA32F shoreline UAV and R11G11B10_FLOAT RT+UAV disjoint in the alias heap.
+  - Water dot fix ON by default (LARP_ALIAS_OWN=26) to keep the R11G11B10 water scene copy in private VRAM.
+  - Console level-4 ocean colour protection on water_quality & volumetrics_quality.
+  - DLSS Ray Reconstruction reset/fallback/exposure fixes ON by default (LARP_RR_FIXES=all) + oct24 normal NaN guard.
+- Live Pre-HUD Cinematic Grading & Micro-Clarity (F10 > Display & Launcher, 0 GPU cost when off):
+  - Visual presets: off, natural, crisp_cinema, golden_sunset, photoreal.
+  - Individual live sliders: Micro-Clarity, Filmic Contrast, Colour Warmth, Luma Sharpen, Vibrance, Exposure.
+- Engine Sharpness & Atmosphere Upgrades:
+  - 16x Anisotropic Filtering ON by default (anisotropy_16x), Live Texture Mip Bias (manual_mip_bias), Live Draw Distance Scale (draw_scale: 75%-200%), DLSS Model & RR Presets, Remove Heat Haze, and Remove Dark Edges.
+- Retains everything from Larp-Fusion 1.1 & 1.0.0:
+  - Automatic bin\exoborne.exe 2048 MiB+ NVIDIA shader heap (zero admin), Gimzzy V4.8 compiled HLSL replacements (leaf cutout alpha in RT sun shadows, FG glass/water flicker fixes), all 69 visually identical FPS optimizations (LARP_FPS_OPT=1), Nerr 5.2 Ultra GI fixes, Ultra RT 2.0, RenoDRT HDR, and real game exposure for DLSS RR.
 
 Start, with the launcher
 1. larp-launcher.exe   asks once for the game's exe (game_scarlett_master.exe in the game's folder).

@@ -343,9 +343,25 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             t if t.eq_ignore_ascii_case("off") => Some(0.0),
             _ => within(var, &text, -2.0, 2.0, false),
         },
+        Target::VisualPreset => {
+            let p = larp_gpu::postfx::VisualPreset::from_name(&text);
+            Some(p as u32 as f64)
+        }
         Target::LumaSharpen => match text.trim() {
             t if t.eq_ignore_ascii_case("off") => Some(0.0),
             _ => within(var, &text, 0.0, 3.0, false),
+        },
+        Target::Clarity => match text.trim() {
+            t if t.eq_ignore_ascii_case("off") => Some(0.0),
+            _ => within(var, &text, 0.0, 1.0, false),
+        },
+        Target::Contrast => match text.trim() {
+            t if t.eq_ignore_ascii_case("off") => Some(0.0),
+            _ => within(var, &text, -0.5, 0.5, false),
+        },
+        Target::Warmth => match text.trim() {
+            t if t.eq_ignore_ascii_case("off") => Some(0.0),
+            _ => within(var, &text, -0.5, 0.5, false),
         },
         Target::Vibrance => match text.trim() {
             t if t.eq_ignore_ascii_case("off") => Some(0.0),
@@ -356,6 +372,14 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "1" | "on" | "true" | "yes" => Some(1.0),
             _ => None,
         },
+        Target::DrawScale => {
+            let raw = text.trim();
+            if let Some(pct) = raw.strip_suffix('%') {
+                within(var, pct, 25.0, 400.0, false).map(|v| v / 100.0)
+            } else {
+                within(var, raw, 0.25, 4.0, false)
+            }
+        }
         Target::StartupSwitch { on_val, .. } => {
             let t = text.trim();
             if t.eq_ignore_ascii_case(on_val) || matches!(t.to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes" | "16x") {
@@ -365,6 +389,14 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             } else {
                 None
             }
+        }
+        Target::StartupChoice { values, .. } => {
+            let t = text.trim();
+            values
+                .iter()
+                .position(|v| !v.is_empty() && v.eq_ignore_ascii_case(t))
+                .or_else(|| s.choices.iter().position(|c| c.text.eq_ignore_ascii_case(t)))
+                .map(|i| i as f64)
         }
         // One of the option's own values, by its text.
         Target::HudPlacement | Target::HudScale | Target::Reflex => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
@@ -617,10 +649,14 @@ fn ours(target: Target, value: Option<f64>) {
         // Read once, at the upscaler's first frame; the variable there wins. Off by default (1.3).
         Target::UpscalerAutoExposure => larp_gpu::dlss::ask_auto_exposure(value == Some(1.0)),
         Target::Exposure => larp_gpu::planes::ask_exposure(value.unwrap_or(0.0)),
+        Target::VisualPreset => larp_gpu::postfx::ask_visual_preset(value.map(|v| v as u32)),
         Target::LumaSharpen => larp_gpu::postfx::ask_luma_sharpen(value.map(|v| v as f32)),
+        Target::Clarity => larp_gpu::postfx::ask_clarity(value.map(|v| v as f32)),
+        Target::Contrast => larp_gpu::postfx::ask_contrast(value.map(|v| v as f32)),
+        Target::Warmth => larp_gpu::postfx::ask_warmth(value.map(|v| v as f32)),
         Target::Vibrance => larp_gpu::postfx::ask_vibrance(value.map(|v| v as f32)),
         Target::SpeckleFilter => larp_gpu::planes::ask_speckle_filter(value.map(|v| v >= 0.5)),
-        Target::StartupSwitch { .. } => {}
+        Target::DrawScale | Target::StartupSwitch { .. } | Target::StartupChoice { .. } => {}
         Target::HudPlacement => larp_gpu::hud_layout::ask_placement(value.unwrap_or(0.0)),
         Target::HudScale => larp_gpu::hud_layout::ask_scale(value.unwrap_or(1.0)),
         Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
@@ -682,10 +718,14 @@ fn ours_status(target: Target) -> String {
         Target::Sharpening => larp_gpu::sharpen::status(),
         Target::UpscalerAutoExposure => String::new(),
         Target::Exposure => larp_gpu::planes::exposure_status(),
+        Target::VisualPreset => larp_gpu::postfx::visual_preset_status(),
         Target::LumaSharpen => larp_gpu::postfx::luma_sharpen_status(),
+        Target::Clarity => larp_gpu::postfx::clarity_status(),
+        Target::Contrast => larp_gpu::postfx::contrast_status(),
+        Target::Warmth => larp_gpu::postfx::warmth_status(),
         Target::Vibrance => larp_gpu::postfx::vibrance_status(),
         Target::SpeckleFilter => larp_gpu::planes::speckle_filter_status(),
-        Target::StartupSwitch { .. } => String::new(),
+        Target::DrawScale | Target::StartupSwitch { .. } | Target::StartupChoice { .. } => String::new(),
         Target::HudPlacement | Target::HudScale => String::new(),
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
@@ -737,25 +777,47 @@ pub unsafe fn early_switches(path: &Path) {
     let file = file::File::parse(&text);
     let mut applied = Vec::new();
     for def in SETTINGS.iter() {
-        let Target::StartupSwitch { var, on_val, off_val, default_on } = def.target else {
-            continue;
-        };
-        if std::env::var_os(var).is_some() {
-            continue;
-        }
-        let picked = file
-            .entries()
-            .filter(|e| e.key == def.key)
-            .last()
-            .and_then(|e| parse(def, e.value))
-            .flatten()
-            .map(|i| def.choices[i].value >= 0.5);
-        let enable = picked.unwrap_or(default_on);
-        let val = if enable { on_val } else { off_val };
-        if !val.is_empty() {
-            // SAFETY: caller guarantees single-threaded startup before worker threads exist.
-            unsafe { std::env::set_var(var, val) };
-            applied.push(format!("{var}={val}"));
+        match def.target {
+            Target::StartupSwitch { var, on_val, off_val, default_on } => {
+                if std::env::var_os(var).is_some() {
+                    continue;
+                }
+                let picked = file
+                    .entries()
+                    .filter(|e| e.key == def.key)
+                    .last()
+                    .and_then(|e| parse(def, e.value))
+                    .flatten()
+                    .map(|i| def.choices[i].value >= 0.5);
+                let enable = picked.unwrap_or(default_on);
+                let val = if enable { on_val } else { off_val };
+                if !val.is_empty() {
+                    // SAFETY: caller guarantees single-threaded startup before worker threads exist.
+                    unsafe { std::env::set_var(var, val) };
+                    applied.push(format!("{var}={val}"));
+                }
+            }
+            Target::StartupChoice { var, values } => {
+                if std::env::var_os(var).is_some() {
+                    continue;
+                }
+                let picked = file
+                    .entries()
+                    .filter(|e| e.key == def.key)
+                    .last()
+                    .and_then(|e| parse(def, e.value))
+                    .flatten()
+                    .map(|i| def.choices[i].value as usize);
+                if let Some(idx) = picked
+                    && let Some(&val) = values.get(idx)
+                    && !val.is_empty()
+                {
+                    // SAFETY: caller guarantees single-threaded startup before worker threads exist.
+                    unsafe { std::env::set_var(var, val) };
+                    applied.push(format!("{var}={val}"));
+                }
+            }
+            _ => {}
         }
     }
     if !applied.is_empty() {
@@ -1268,10 +1330,16 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::HudPlacement
             | Target::HudScale
             | Target::Exposure
+            | Target::VisualPreset
             | Target::LumaSharpen
+            | Target::Clarity
+            | Target::Contrast
+            | Target::Warmth
             | Target::Vibrance
             | Target::SpeckleFilter
+            | Target::DrawScale
             | Target::StartupSwitch { .. }
+            | Target::StartupChoice { .. }
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
@@ -1320,10 +1388,16 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::HudPlacement
             | Target::HudScale
             | Target::Exposure
+            | Target::VisualPreset
             | Target::LumaSharpen
+            | Target::Clarity
+            | Target::Contrast
+            | Target::Warmth
             | Target::Vibrance
             | Target::SpeckleFilter
+            | Target::DrawScale
             | Target::StartupSwitch { .. }
+            | Target::StartupChoice { .. }
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
@@ -1407,6 +1481,71 @@ fn a_value_the_block_holds_already_is_no_change() {
 /// title's own values read from it first where ours are not in it.
 ///
 /// # Safety
+/// Fields scaled live by `draw_scale` (`Target::DrawScale`) when not explicitly overridden.
+fn is_draw_scale_controlled(key: &str) -> bool {
+    matches!(key, "lod_scale" | "grass_lod" | "small_cull_threshold")
+}
+
+fn draw_scale_value(opts: &[Opt]) -> Option<f64> {
+    opts.iter().find(|o| o.def.target == Target::DrawScale).and_then(Opt::written)
+}
+
+/// Scales un-overridden `lod_scale`, `grass_lod`, and inverse `small_cull_threshold` from their
+/// captured `o.title` base values, or restores `o.title` when `scale` is `None`.
+///
+/// # Safety
+/// `block` must be a writable settings block of [`BLOCK_SIZE`] bytes.
+unsafe fn apply_draw_scale(block: *mut u8, opts: &[Opt], scale: Option<f64>) -> bool {
+    let mut changed = false;
+    for o in opts {
+        if !is_draw_scale_controlled(o.def.key) || o.written().is_some() {
+            continue;
+        }
+        let Some(base) = o.title else {
+            continue;
+        };
+        let val = match scale {
+            None => base,
+            Some(s) => match o.def.key {
+                "lod_scale" => {
+                    if base > 0.0 {
+                        (base * s).clamp(0.15, 4.0)
+                    } else {
+                        base
+                    }
+                }
+                "grass_lod" => {
+                    if base > 0.0 {
+                        (base * s).clamp(0.10, 4.0)
+                    } else {
+                        base
+                    }
+                }
+                "small_cull_threshold" => {
+                    if s < 1.0 {
+                        if base > 0.0 {
+                            (base / s).min(4.0)
+                        } else {
+                            ((1.0 - s) * 2.5).clamp(0.0, 4.0)
+                        }
+                    } else {
+                        base
+                    }
+                }
+                _ => base,
+            },
+        };
+        if o.def.key == "lod_scale" {
+            lod_want(scale.map(|_| val));
+        }
+        // SAFETY: caller guarantees `block` is writable and `BLOCK_SIZE` bytes.
+        if unsafe { put_changed(block, o.def.target, val) } {
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// `block` must be the title's settings block, [`BLOCK_SIZE`] bytes,
 /// writable, and not read by another thread meanwhile.
 pub unsafe fn applying(block: *mut u8) {
@@ -1418,6 +1557,7 @@ pub unsafe fn applying(block: *mut u8) {
     // The title's own changes (its settings pages) to options the file leaves at default.
     let mut changed = Vec::new();
     let taa_off = bypass_game_taa() && larp_gpu::dlss::external_active();
+    let draw_scale = draw_scale_value(&s.opts);
     for o in &mut s.opts {
         if o.def.key == "lod_scale" {
             lod_want(o.written());
@@ -1436,10 +1576,12 @@ pub unsafe fn applying(block: *mut u8) {
         }
         match floored {
             None => {
-                if let Some(before) = o.title.filter(|&t| !first && t != was) {
-                    changed.push(format!("{} {} -> {}", o.def.key, o.number(before), o.number(was)));
+                if first || o.title.is_none() || !(draw_scale.is_some() && is_draw_scale_controlled(o.def.key)) {
+                    if let Some(before) = o.title.filter(|&t| !first && t != was) {
+                        changed.push(format!("{} {} -> {}", o.def.key, o.number(before), o.number(was)));
+                    }
+                    o.title = Some(was);
                 }
-                o.title = Some(was);
             }
             Some(v) => {
                 if first {
@@ -1461,6 +1603,13 @@ pub unsafe fn applying(block: *mut u8) {
                     );
                 }
             }
+        }
+    }
+    if let Some(scale) = draw_scale {
+        // SAFETY: caller's block, writable.
+        unsafe { apply_draw_scale(block, &s.opts, Some(scale)) };
+        if first {
+            ours.push(format!("draw_scale {}%", (scale * 100.0).round() as u32));
         }
     }
     // `LARP_RATE_FLOOR`: the frame clock's least interval from the cap applied.
@@ -1882,11 +2031,17 @@ pub unsafe fn asking(manager: usize) {
         std::ptr::copy_nonoverlapping((manager + m.current_at) as *const u8, block, BLOCK_SIZE)
     };
     let (mut given, mut same) = (Vec::new(), Vec::new());
+    let mut scale_again = false;
     for o in &mut s.opts {
         let Some(pick) = o.queued.take() else {
             continue;
         };
         o.running = pick;
+        scale_again |= o.def.target == Target::DrawScale || (is_draw_scale_controlled(o.def.key) && pick.is_none());
+        if o.def.target == Target::DrawScale {
+            given.push(format!("draw_scale={}", pick.map_or("default", |i| o.def.choices[i].text)));
+            continue;
+        }
         if o.def.target.in_block()
             && let Some(v) = pick.map(|i| o.def.choices[i].value).or(o.title)
         {
@@ -1894,6 +2049,10 @@ pub unsafe fn asking(manager: usize) {
             // SAFETY: our copy, BLOCK_SIZE bytes.
             if unsafe { put_changed(block, o.def.target, v) } { given.push(said) } else { same.push(said) }
         }
+    }
+    if scale_again {
+        // SAFETY: our copy, BLOCK_SIZE bytes.
+        unsafe { apply_draw_scale(block, &s.opts, draw_scale_value(&s.opts)) };
     }
     QUEUED.store(false, Ordering::Release);
     drop(guard);

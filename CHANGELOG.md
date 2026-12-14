@@ -1,5 +1,48 @@
 ﻿# Larp-Fusion changelog
 
+## 1.2.0 (Pre-release — Water Graphics Fixes, Live Cinematic Grading & Micro-Clarity, 16x AF, Draw Distance & DLSS Presets)
+- **Water Graphics Fixes:**
+  - **Shoreline Blue-Fringe Separation (`crates/larp-gpu/src/poolheap.rs`, ported from `vodka` PR #443 / rison1337):**
+    keeps partially overlapping `RGBA32F` shoreline UAV (`691c456b95e4519f`) and `R11G11B10_FLOAT` RT+UAV pairs
+    strictly disjoint in the alias heap so opaque D3D12 layout mismatches never create blue shoreline fringes.
+  - **Water Dot Fix Enabled by Default (`LARP_ALIAS_OWN=26`):** keeps the `R11G11B10_FLOAT` scene copy read by water
+    in private video memory out of the box (opt-out with `water_dot_fix = off` or `LARP_ALIAS_OWN=0`).
+  - **Console Level-4 Ocean Colour Protection (`crates/larp-game/src/settings.rs`):** adds `console` (tier 4) to
+    `water_quality` and `volumetrics_quality` so Xbox Series' deep ocean colours and volumetric atmosphere are never
+    accidentally downgraded to tier 3 (`ultra`).
+  - **DLSS Ray Reconstruction Stability & Normal NaN Guard (`crates/larp-gpu/src/rrfixes.rs`, `rrdecode.rs`):**
+    enables PR #248's `reset`, `fallback`, and `exposure` fixes by default (`LARP_RR_FIXES=all`, opt-out `0`) so RR
+    survives frame resets and water/interior transitions without dropping to SR, and guards `oct24` normalization
+    against zero-length normals on unwritten sky/water edge pixels.
+- **Live Pre-HUD Cinematic Grading & Micro-Clarity Engine (`crates/larp-gpu/src/postfx.rs`):**
+  - Expanded the single-pass pre-HUD post-composite shader (zero GPU cost when off, SDR & HDR safe, 100% live via F10
+    atomics with zero restart):
+    - **Visual Presets (`visual_preset`, `LARP_VISUAL_PRESET`):** `off`, `natural`, `crisp_cinema`, `golden_sunset`,
+      `photoreal`.
+    - **Micro-Clarity (`clarity`, `LARP_CLARITY`):** 2-ring wide-radius local luminance contrast weighted by a midtone
+      bell curve (`4 * l * (1 - l)`) to sharpen water ripples, foliage, wood, and facades without crushing shadows or
+      clipping highlights.
+    - **Filmic S-Curve Contrast (`contrast`, `LARP_CONTRAST`):** highlight-safe Hermite S-curve contrast that leaves
+      HDR values > 1.0 untouched.
+    - **Perceptual Colour Warmth (`warmth`, `LARP_WARMTH`):** luma-neutral warm/cool balance with shadow & highlight
+      protection.
+    - Individual sliders seamlessly override the active preset live when set, or inherit it when left at `default`.
+- **Engine Graphics, Sharpness, & Atmosphere Upgrades:**
+  - **16× Anisotropic Filtering Enabled by Default (`anisotropy_16x` / `LARP_ANISO_16=1`, opt-out `off`):** crisper
+    roads, wooden docks, beaches, and shorelines at oblique angles with zero effect on point/bilinear samplers.
+  - **Live Texture Mip Bias (`manual_mip_bias`):** promoted from Untested to F10 > Upscaling & Launcher (`-2.0` to `+1.0`).
+  - **Live Draw Distance Scale (`draw_scale`, ported from Gimzzy V4.8):** scales `lod_scale`, `grass_lod`, and inverse
+    `small_cull_threshold` live (`75%`, `100%`, `125%`, `150%`, `200%`), synced with `LOD_WANT`.
+  - **DLSS Model Preset (`dlss_preset` → `LARP_DLSS_PRESET`) & DLSS RR Preset (`dlss_rr_preset` → `LARP_DLSS_RR_PRESET`):**
+    selectable directly in F10 > Upscaling & Launcher.
+  - **Heat Haze Removal (`remove_heat_haze` → `LARP_NO_HEAT_HAZE=1`, ported from Gimzzy V4.8 `crates/larp-shader/src/emit/postfx.rs`):**
+    skips wavy heat-haze UV shimmer in `PS_EarlyComposite_HeatHaze_*` and `CS_*ApplyDiffusionInScattering_HeatHaze`
+    while keeping atmospheric scattering intact.
+  - **Remove Dark Edges (`remove_dark_edges` → `LARP_NO_SCREEN_GRADIENT=1`):** exposed directly in F10 > Display & Launcher.
+- **Retains 100% of Larp-Fusion 1.1.0 & 1.0.0:** automatic `bin\exoborne.exe` 2048 MiB+ NVIDIA shader heap (zero admin),
+  all 69 `LARP_FPS_OPT=1` performance optimizations, Gimzzy V4.8 compiled HLSL replacements, Nerr 5.2 Ultra GI fixes,
+  Ultra RT 2.0, RenoDRT HDR, and real game exposure for DLSS RR.
+
 ## 1.1.0 (Larp-Fusion 1.1 — Larp-Fusion 1.0.0 + GimzzyLarp V4.8 Graphics, Shader Replacements, Live F10 Controls & 2048 MiB+ Launcher)
 - **GimzzyLarp V4.8 Shader Translator & Rendering Fixes:**
   - **Mirror makeup dark/glossy face fix (`CB_SHADER_MASK` + `BOUNDED_SCALAR_READS`, larpcity #3260/#3261):** remaps

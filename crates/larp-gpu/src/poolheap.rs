@@ -370,6 +370,40 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
             }
         }
     }
+    // Ported from vodka PR #443 (rison1337, issues #295 / #322): even with bounded overlap,
+    // the shoreline RGBA32F UAV (691c456b95e4519f) and R11G11B10_FLOAT RT+UAV have incompatible
+    // opaque native D3D12 layouts when partially overlapping, leaving a blue shoreline fringe.
+    // Keep them strictly disjoint in the alias heap.
+    let mut shoreline_isolated = 0usize;
+    for i in 0..ones.len() {
+        for j in (i + 1)..ones.len() {
+            if !shares[i][j] {
+                continue;
+            }
+            let (a, b) = (&ones[i], &ones[j]);
+            if is_shoreline_float_pair(&a.desc, &b.desc) {
+                let mut common = 0u64;
+                for &(pa, a0, a1) in &a.spans {
+                    for &(pb, b0, b1) in &b.spans {
+                        if pa == pb && a1.min(b1) > a0.max(b0) {
+                            common += (a1.min(b1) - a0.max(b0)) as u64;
+                        }
+                    }
+                }
+                if incompatible_float_alias((&a.desc, a.bytes), (&b.desc, b.bytes), common) {
+                    shares[i][j] = false;
+                    shares[j][i] = false;
+                    shoreline_isolated += 1;
+                }
+            }
+        }
+    }
+    if shoreline_isolated != 0 {
+        tracing::info!(
+            shoreline_isolated,
+            "alias pool: separated partially overlapping shoreline RGBA32F / R11G11B10_FLOAT pairs"
+        );
+    }
     // Ported from Gimzzy Larp V4.6 / vodka v0.5.3 / larpcity/larp #1816 (hasmangreg, ivorycrayon):
     // Two members that share a page mostly share only part of their bytes; letting their host
     // copies overlap unbounded overwrote live render-target bytes (blue/red/purple lines along
@@ -571,18 +605,63 @@ fn high_residency(host: &crate::host::Host, heap: &ID3D12Heap) {
 }
 
 /// `LARP_ALIAS_OWN`: comma/space-separated DXGI format numbers whose textures keep private
-/// memory instead of sharing the alias pool (e.g. `26` = R11G11B10_FLOAT for the water scene copy,
-/// fixing dots along water edges; Gimzzy V4.8 / clancy).
+/// memory instead of sharing the alias pool. Defaults to `26` (`DXGI_FORMAT_R11G11B10_FLOAT`,
+/// the scene copy read by water) in Larp-Fusion 1.2 to prevent dots along waterlines; set
+/// `LARP_ALIAS_OWN=0` or `off` to allow format 26 back into the alias pool.
+fn parse_own_formats(raw: Option<&str>) -> Vec<i32> {
+    match raw.map(str::trim) {
+        None | Some("") => vec![26],
+        Some(v) if v == "0" || v.eq_ignore_ascii_case("off") || v.eq_ignore_ascii_case("none") => Vec::new(),
+        Some(v) => v
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter_map(|w| w.parse::<i32>().ok())
+            .filter(|&f| f > 0)
+            .collect(),
+    }
+}
+
 fn own_format(format: i32) -> bool {
     static NAMED: std::sync::OnceLock<Vec<i32>> = std::sync::OnceLock::new();
     NAMED
         .get_or_init(|| {
-            std::env::var("LARP_ALIAS_OWN")
-                .ok()
-                .map(|v| v.split(|c: char| c == ',' || c.is_whitespace()).filter_map(|w| w.parse().ok()).collect())
-                .unwrap_or_default()
+            let formats = parse_own_formats(std::env::var("LARP_ALIAS_OWN").ok().as_deref());
+            tracing::info!(?formats, "alias pool: private-memory formats (LARP_ALIAS_OWN)");
+            formats
         })
         .contains(&format)
+}
+
+/// Quick format/dimension/flag check for the shoreline RGBA32F UAV and
+/// R11G11B10_FLOAT RT+UAV pair (vodka PR #443, rison1337; issues #295 / #322).
+fn is_shoreline_float_pair(a: &D3D12_RESOURCE_DESC, b: &D3D12_RESOURCE_DESC) -> bool {
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+    };
+    use windows::Win32::Graphics::Dxgi::Common::{
+        DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT,
+    };
+    let (storage, target) = match (a.Format, b.Format) {
+        (DXGI_FORMAT_R32G32B32A32_FLOAT, DXGI_FORMAT_R11G11B10_FLOAT) => (a, b),
+        (DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT) => (b, a),
+        _ => return false,
+    };
+    storage.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        && target.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        && storage.Flags == D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+        && target.Flags == (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)
+}
+
+/// Returns true when a shoreline RGBA32F UAV and packed R11G11B10_FLOAT RT+UAV only partially
+/// overlap on console pages, which corrupts opaque D3D12 layouts and causes blue shoreline fringes.
+fn incompatible_float_alias(
+    (a, bytes_a): (&D3D12_RESOURCE_DESC, u64),
+    (b, bytes_b): (&D3D12_RESOURCE_DESC, u64),
+    common: u64,
+) -> bool {
+    if common >= bytes_a && common >= bytes_b {
+        return false;
+    }
+    is_shoreline_float_pair(a, b)
 }
 
 /// Whether a pair's host copies overlap by no more than the bytes they have in common in the
@@ -607,12 +686,46 @@ fn allowed_overlap(common: u64, bytes_a: u64, size_a: u64, bytes_b: u64, size_b:
 
 #[cfg(test)]
 mod overlap_tests {
-    use super::allowed_overlap;
+    use super::{allowed_overlap, incompatible_float_alias, parse_own_formats};
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+    };
+    use windows::Win32::Graphics::Dxgi::Common::{
+        DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT,
+    };
 
     #[test]
     fn scales_common_bytes_to_host_size() {
         assert_eq!(allowed_overlap(1 << 20, 4 << 20, 4 << 20, 2 << 20, 3 << 20), 1 << 20);
         assert_eq!(allowed_overlap(0, 4 << 20, 4 << 20, 2 << 20, 2 << 20), 0);
         assert_eq!(allowed_overlap(2 << 20, 4 << 20, 4 << 20, 2 << 20, 2 << 20), 2 << 20);
+    }
+
+    #[test]
+    fn shoreline_float_views_cannot_share_partial_allocation() {
+        let storage = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+            ..Default::default()
+        };
+        let target = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Format: DXGI_FORMAT_R11G11B10_FLOAT,
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+            ..Default::default()
+        };
+        assert!(incompatible_float_alias((&storage, 8 << 20), (&target, 4 << 20), 4 << 20));
+        assert!(!incompatible_float_alias((&storage, 4 << 20), (&target, 4 << 20), 4 << 20));
+    }
+
+    #[test]
+    fn own_formats_defaults_to_water_scene_copy() {
+        assert_eq!(parse_own_formats(None), vec![26]);
+        assert_eq!(parse_own_formats(Some("")), vec![26]);
+        assert!(parse_own_formats(Some("0")).is_empty());
+        assert!(parse_own_formats(Some("off")).is_empty());
+        assert_eq!(parse_own_formats(Some("26, 10")), vec![26, 10]);
     }
 }

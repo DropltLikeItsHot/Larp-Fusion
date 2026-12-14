@@ -155,7 +155,7 @@ pub(crate) unsafe fn apply() {
     tracing::info!(
         applied,
         shader_opt,
-        "fps_opt: applied visually-identical Larp-Fusion 1.1 FPS optimizations (LARP_FPS_OPT=0 disables; LARP_FPS_SHADER_OPT=1 opts into shader-keyed opts)"
+        "fps_opt: applied visually-identical Larp-Fusion 1.2 FPS optimizations (LARP_FPS_OPT=0 disables; LARP_FPS_SHADER_OPT=1 opts into shader-keyed opts)"
     );
 }
 

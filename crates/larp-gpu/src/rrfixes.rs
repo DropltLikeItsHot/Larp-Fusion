@@ -35,10 +35,18 @@ fn parse(text: &str) -> u8 {
         })
 }
 
+fn default_or_parse(raw: Option<&str>) -> u8 {
+    match raw.map(str::trim) {
+        None | Some("") => 7, // Larp-Fusion 1.2: reset, fallback, exposure all on by default
+        Some(t) if matches!(t.to_ascii_lowercase().as_str(), "0" | "off" | "false" | "none") => 0,
+        Some(t) => parse(t),
+    }
+}
+
 fn bits() -> u8 {
     static BITS: OnceLock<u8> = OnceLock::new();
     *BITS.get_or_init(|| {
-        let bits = std::env::var("LARP_RR_FIXES").map_or(0, |t| parse(&t));
+        let bits = default_or_parse(std::env::var("LARP_RR_FIXES").ok().as_deref());
         if bits != 0 {
             let names: Vec<_> = [(Fix::Reset, "reset"), (Fix::Fallback, "fallback"), (Fix::Exposure, "exposure")]
                 .into_iter()

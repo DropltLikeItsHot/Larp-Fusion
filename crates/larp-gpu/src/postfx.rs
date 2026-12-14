@@ -88,7 +88,61 @@ pub(crate) fn is_composite(stage: &str, hash: &str) -> bool {
     stage == "pixel" && COMPOSITE.contains(&hash)
 }
 
-/// The switches, read once.
+/// Curated live visual grading presets (`LARP_VISUAL_PRESET`, `visual_preset` in F10 / Launcher).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum VisualPreset {
+    Off = 0,
+    Natural = 1,
+    CrispCinema = 2,
+    GoldenSunset = 3,
+    Photoreal = 4,
+}
+
+impl VisualPreset {
+    pub fn from_u32(v: u32) -> Self {
+        match v {
+            1 => Self::Natural,
+            2 => Self::CrispCinema,
+            3 => Self::GoldenSunset,
+            4 => Self::Photoreal,
+            _ => Self::Off,
+        }
+    }
+
+    pub fn from_name(text: &str) -> Self {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "1" | "natural" => Self::Natural,
+            "2" | "crisp_cinema" | "crisp-cinema" | "cinema" => Self::CrispCinema,
+            "3" | "golden_sunset" | "golden-sunset" | "sunset" | "gimzzy" => Self::GoldenSunset,
+            "4" | "photoreal" | "photo" => Self::Photoreal,
+            _ => Self::Off,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Natural => "natural",
+            Self::CrispCinema => "crisp_cinema",
+            Self::GoldenSunset => "golden_sunset",
+            Self::Photoreal => "photoreal",
+        }
+    }
+
+    /// `(sharpen, clarity, contrast, warmth, vibrance)` baseline values for this preset.
+    fn values(self) -> (f32, f32, f32, f32, f32) {
+        match self {
+            Self::Off => (0.0, 0.0, 0.0, 0.0, 0.0),
+            Self::Natural => (0.25, 0.20, 0.06, 0.04, 0.10),
+            Self::CrispCinema => (0.40, 0.35, 0.14, 0.06, 0.16),
+            Self::GoldenSunset => (0.35, 0.30, 0.12, 0.14, 0.22),
+            Self::Photoreal => (0.30, 0.40, 0.10, -0.02, 0.08),
+        }
+    }
+}
+
+/// The switches, read once (and overridden live via F10 atomics).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Settings {
     /// `LARP_LUMASHARPEN`: 0 (off) to 3.
@@ -97,17 +151,35 @@ struct Settings {
     clamp: f32,
     /// `LARP_VIBRANCE`: -1 to 1, 0 off.
     vibrance: f32,
+    /// `LARP_CLARITY`: 0 (off) to 1.
+    clarity: f32,
+    /// `LARP_CONTRAST`: -0.5 to 0.5, 0 off.
+    contrast: f32,
+    /// `LARP_WARMTH`: -0.5 to 0.5, 0 off.
+    warmth: f32,
     /// `LARP_VIBRANCE_BALANCE=r,g,b`: vibrance's weight per channel, 0 to 4
     /// each.
     balance: [f32; 3],
 }
 
-const DEFAULT: Settings = Settings { sharpen: 0.0, clamp: 0.035, vibrance: 0.0, balance: [1.0; 3] };
+const DEFAULT: Settings = Settings {
+    sharpen: 0.0,
+    clamp: 0.035,
+    vibrance: 0.0,
+    clarity: 0.0,
+    contrast: 0.0,
+    warmth: 0.0,
+    balance: [1.0; 3],
+};
 
 impl Settings {
     /// Whether the pass runs at all.
     fn on(&self) -> bool {
-        self.sharpen > 0.0 || self.vibrance != 0.0
+        self.sharpen > 0.0
+            || self.vibrance != 0.0
+            || self.clarity > 0.0
+            || self.contrast != 0.0
+            || self.warmth != 0.0
     }
 }
 
@@ -132,6 +204,8 @@ fn number(name: &str, text: Option<&str>, range: std::ops::RangeInclusive<f32>, 
 
 /// The settings from the variables `var` gives.
 fn parse(var: impl Fn(&str) -> Option<String>) -> Settings {
+    let preset = var("LARP_VISUAL_PRESET").map_or(VisualPreset::Off, |v| VisualPreset::from_name(&v));
+    let (p_sharp, p_clarity, p_contrast, p_warmth, p_vibrance) = preset.values();
     let get = |name: &str, range, default| number(name, var(name).as_deref(), range, default);
     let mut balance = DEFAULT.balance;
     if let Some(text) = var("LARP_VIBRANCE_BALANCE").filter(|t| !t.trim().is_empty()) {
@@ -145,10 +219,13 @@ fn parse(var: impl Fn(&str) -> Option<String>) -> Settings {
         }
     }
     Settings {
-        sharpen: get("LARP_LUMASHARPEN", 0.0..=3.0, DEFAULT.sharpen),
+        sharpen: get("LARP_LUMASHARPEN", 0.0..=3.0, p_sharp),
         // (0 would sharpen nothing: the least taken is a thousandth)
         clamp: get("LARP_LUMASHARPEN_CLAMP", 0.001..=1.0, DEFAULT.clamp),
-        vibrance: get("LARP_VIBRANCE", -1.0..=1.0, DEFAULT.vibrance),
+        vibrance: get("LARP_VIBRANCE", -1.0..=1.0, p_vibrance),
+        clarity: get("LARP_CLARITY", 0.0..=1.0, p_clarity),
+        contrast: get("LARP_CONTRAST", -0.5..=0.5, p_contrast),
+        warmth: get("LARP_WARMTH", -0.5..=0.5, p_warmth),
         balance,
     }
 }
@@ -161,34 +238,92 @@ fn settings() -> &'static Settings {
             tracing::info!(
                 luma_sharpen = s.sharpen,
                 clamp = s.clamp,
+                clarity = s.clarity,
+                contrast = s.contrast,
+                warmth = s.warmth,
                 vibrance = s.vibrance,
                 balance = ?s.balance,
-                "picture pass after the title's composite: luma sharpening, then vibrance"
+                "picture pass after the title's composite: sharpening, micro-clarity, filmic grading, vibrance"
             );
         }
         s
     })
 }
 
-/// Live F10 overrides (sentinel `u32::MAX` = use env default).
+/// Live F10 overrides (sentinel `u32::MAX` = inherit preset / env default).
+static PRESET_LIVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
 static SHARPEN_LIVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+static CLARITY_LIVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+static CONTRAST_LIVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+static WARMTH_LIVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
 static VIBRANCE_LIVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
 
-/// Sets live Luma Sharpen strength (0.0 to 3.0; `None` restores env default).
+/// Sets live visual preset (`0..=4`; `None` restores env default).
+pub fn ask_visual_preset(preset: Option<u32>) {
+    let v = preset.map_or(u32::MAX, |p| VisualPreset::from_u32(p) as u32);
+    PRESET_LIVE.store(v, Relaxed);
+}
+
+/// Sets live Luma Sharpen strength (0.0 to 3.0; `None` inherits preset/env).
 pub fn ask_luma_sharpen(strength: Option<f32>) {
     let bits = strength.map_or(u32::MAX, |v| v.clamp(0.0, 3.0).to_bits());
     SHARPEN_LIVE.store(bits, Relaxed);
 }
 
-/// Sets live Vibrance (-1.0 to 1.0; `None` restores env default).
+/// Sets live Micro-Clarity local contrast (0.0 to 1.0; `None` inherits preset/env).
+pub fn ask_clarity(amount: Option<f32>) {
+    let bits = amount.map_or(u32::MAX, |v| v.clamp(0.0, 1.0).to_bits());
+    CLARITY_LIVE.store(bits, Relaxed);
+}
+
+/// Sets live Filmic S-Curve Contrast (-0.5 to 0.5; `None` inherits preset/env).
+pub fn ask_contrast(amount: Option<f32>) {
+    let bits = amount.map_or(u32::MAX, |v| v.clamp(-0.5, 0.5).to_bits());
+    CONTRAST_LIVE.store(bits, Relaxed);
+}
+
+/// Sets live Perceptual Warmth (-0.5 to 0.5; `None` inherits preset/env).
+pub fn ask_warmth(amount: Option<f32>) {
+    let bits = amount.map_or(u32::MAX, |v| v.clamp(-0.5, 0.5).to_bits());
+    WARMTH_LIVE.store(bits, Relaxed);
+}
+
+/// Sets live Vibrance (-1.0 to 1.0; `None` inherits preset/env).
 pub fn ask_vibrance(amount: Option<f32>) {
     let bits = amount.map_or(u32::MAX, |v| v.clamp(-1.0, 1.0).to_bits());
     VIBRANCE_LIVE.store(bits, Relaxed);
 }
 
+pub fn visual_preset_status() -> String {
+    let p = PRESET_LIVE.load(Relaxed);
+    if p != u32::MAX {
+        VisualPreset::from_u32(p).label().into()
+    } else {
+        std::env::var("LARP_VISUAL_PRESET")
+            .ok()
+            .map(|v| VisualPreset::from_name(&v).label().into())
+            .unwrap_or_else(|| "off".into())
+    }
+}
+
 pub fn luma_sharpen_status() -> String {
     let v = effective().sharpen;
     if v <= 0.0 { "off".into() } else { format!("{v:.2}") }
+}
+
+pub fn clarity_status() -> String {
+    let v = effective().clarity;
+    if v <= 0.0 { "off".into() } else { format!("{v:.2}") }
+}
+
+pub fn contrast_status() -> String {
+    let v = effective().contrast;
+    if v == 0.0 { "off".into() } else { format!("{v:+.2}") }
+}
+
+pub fn warmth_status() -> String {
+    let v = effective().warmth;
+    if v == 0.0 { "off".into() } else { format!("{v:+.2}") }
 }
 
 pub fn vibrance_status() -> String {
@@ -198,9 +333,30 @@ pub fn vibrance_status() -> String {
 
 fn effective() -> Settings {
     let mut s = *settings();
+    let pr = PRESET_LIVE.load(Relaxed);
+    if pr != u32::MAX {
+        let (p_sharp, p_clarity, p_contrast, p_warmth, p_vibrance) = VisualPreset::from_u32(pr).values();
+        s.sharpen = p_sharp;
+        s.clarity = p_clarity;
+        s.contrast = p_contrast;
+        s.warmth = p_warmth;
+        s.vibrance = p_vibrance;
+    }
     let sh = SHARPEN_LIVE.load(Relaxed);
     if sh != u32::MAX {
         s.sharpen = f32::from_bits(sh);
+    }
+    let cl = CLARITY_LIVE.load(Relaxed);
+    if cl != u32::MAX {
+        s.clarity = f32::from_bits(cl);
+    }
+    let ct = CONTRAST_LIVE.load(Relaxed);
+    if ct != u32::MAX {
+        s.contrast = f32::from_bits(ct);
+    }
+    let wm = WARMTH_LIVE.load(Relaxed);
+    if wm != u32::MAX {
+        s.warmth = f32::from_bits(wm);
     }
     let vb = VIBRANCE_LIVE.load(Relaxed);
     if vb != u32::MAX {
@@ -219,9 +375,11 @@ cbuffer Constants : register(b0) {
     float sharp_strength;
     float sharp_clamp;
     float vibrance;
-    float pad;
+    float clarity;
     float3 balance;
-    float pad2;
+    float contrast;
+    float warmth;
+    float pad0;
     int2 last;
 };
 Texture2D<float4> picture : register(t0);
@@ -249,6 +407,36 @@ float4 ps(float4 position : SV_Position) : SV_Target {
         float blur = (corners + 2.0 * edges + 4.0 * luma) / 16.0;
         rgb += clamp((luma - blur) * sharp_strength, -sharp_clamp, sharp_clamp);
     }
+    if (clarity > 0.0) {
+        float luma = dot(rgb, LUMA);
+        if (luma > 1e-4) {
+            float r1 = (luma_at(p + int2(2, 0)) + luma_at(p + int2(-2, 0)) + luma_at(p + int2(0, 2)) + luma_at(p + int2(0, -2))) * 0.25;
+            float r2 = (luma_at(p + int2(3, 3)) + luma_at(p + int2(-3, 3)) + luma_at(p + int2(3, -3)) + luma_at(p + int2(-3, -3))) * 0.25;
+            float local_avg = (luma * 2.0 + r1 * 4.0 + r2 * 2.0) * 0.125;
+            float ml = saturate(luma);
+            float midtone = 4.0 * ml * (1.0 - ml);
+            float delta = clamp((luma - local_avg) * clarity * 1.15 * midtone, -0.09, 0.09);
+            rgb *= max(luma + delta, 0.0) / luma;
+        }
+    }
+    if (contrast != 0.0) {
+        float luma = dot(rgb, LUMA);
+        if (luma > 1e-4 && luma < 1.0) {
+            float s = luma * luma * (3.0 - 2.0 * luma);
+            float target_l = lerp(luma, s, contrast);
+            rgb *= max(target_l, 0.0) / luma;
+        }
+    }
+    if (warmth != 0.0) {
+        float luma = dot(rgb, LUMA);
+        float protect = smoothstep(0.02, 0.18, luma) * (1.0 - smoothstep(0.75, 1.05, luma));
+        float3 gain = 1.0 + warmth * protect * float3(0.18, 0.04, -0.22);
+        rgb *= max(gain, 0.0);
+        float l2 = dot(rgb, LUMA);
+        if (l2 > 1e-4) {
+            rgb *= luma / l2;
+        }
+    }
     if (vibrance != 0.0) {
         float luma = dot(rgb, LUMA);
         float saturation = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
@@ -258,9 +446,9 @@ float4 ps(float4 position : SV_Position) : SV_Target {
 }
 "#;
 
-/// The shader's constants: strength, clamp, vibrance, (pad), balance,
-/// (pad), the last pixel.
-const CONSTANTS: u32 = 10;
+/// The shader's constants: (sharp_strength, sharp_clamp, vibrance, clarity),
+/// (balance.xyz, contrast), (warmth, pad0, last.xy).
+const CONSTANTS: u32 = 12;
 
 fn constants(s: &Settings, width: u32, height: u32) -> [u32; CONSTANTS as usize] {
     let f = f32::to_bits;
@@ -268,10 +456,12 @@ fn constants(s: &Settings, width: u32, height: u32) -> [u32; CONSTANTS as usize]
         f(s.sharpen),
         f(s.clamp),
         f(s.vibrance),
-        0,
+        f(s.clarity),
         f(s.balance[0]),
         f(s.balance[1]),
         f(s.balance[2]),
+        f(s.contrast),
+        f(s.warmth),
         0,
         width.saturating_sub(1),
         height.saturating_sub(1),
@@ -642,14 +832,40 @@ mod tests {
             ("LARP_VIBRANCE", "-0.25"),
             ("LARP_VIBRANCE_BALANCE", "1,0.5,2"),
         ]));
-        assert_eq!(s, Settings { sharpen: 1.5, clamp: 0.05, vibrance: -0.25, balance: [1.0, 0.5, 2.0] });
+        assert_eq!(
+            s,
+            Settings {
+                sharpen: 1.5,
+                clamp: 0.05,
+                vibrance: -0.25,
+                clarity: 0.0,
+                contrast: 0.0,
+                warmth: 0.0,
+                balance: [1.0, 0.5, 2.0],
+            }
+        );
         assert!(s.on());
-        let s = parse(env(&[("LARP_LUMASHARPEN", "9"), ("LARP_VIBRANCE", "-3"), ("LARP_LUMASHARPEN_CLAMP", "0")]));
-        assert_eq!((s.sharpen, s.vibrance, s.clamp), (3.0, -1.0, 0.001));
+        let preset_s = parse(env(&[("LARP_VISUAL_PRESET", "golden_sunset")]));
+        assert!(preset_s.on());
+        assert_eq!((preset_s.clarity, preset_s.contrast, preset_s.warmth, preset_s.vibrance), (0.30, 0.12, 0.14, 0.22));
+        let override_s = parse(env(&[("LARP_VISUAL_PRESET", "golden_sunset"), ("LARP_WARMTH", "0")]));
+        assert_eq!((override_s.clarity, override_s.warmth), (0.30, 0.0));
+        let s = parse(env(&[
+            ("LARP_LUMASHARPEN", "9"),
+            ("LARP_VIBRANCE", "-3"),
+            ("LARP_LUMASHARPEN_CLAMP", "0"),
+            ("LARP_CLARITY", "5"),
+            ("LARP_CONTRAST", "-2"),
+            ("LARP_WARMTH", "2"),
+        ]));
+        assert_eq!((s.sharpen, s.vibrance, s.clamp, s.clarity, s.contrast, s.warmth), (3.0, -1.0, 0.001, 1.0, -0.5, 0.5));
         let s = parse(env(&[("LARP_LUMASHARPEN", "lots"), ("LARP_VIBRANCE", "NaN"), ("LARP_VIBRANCE_BALANCE", "1,2")]));
         assert_eq!(s, DEFAULT);
         assert!(parse(env(&[("LARP_VIBRANCE", "0.3")])).on(), "vibrance alone runs the pass");
         assert!(parse(env(&[("LARP_LUMASHARPEN", "0.6")])).on(), "luma sharpening alone runs the pass");
+        assert!(parse(env(&[("LARP_CLARITY", "0.2")])).on(), "clarity alone runs the pass");
+        assert!(parse(env(&[("LARP_CONTRAST", "0.1")])).on(), "contrast alone runs the pass");
+        assert!(parse(env(&[("LARP_WARMTH", "0.1")])).on(), "warmth alone runs the pass");
     }
 
     #[test]
@@ -664,12 +880,21 @@ mod tests {
 
     #[test]
     fn constants_layout() {
-        let s = Settings { sharpen: 0.65, clamp: 0.035, vibrance: 0.15, balance: [1.0, 2.0, 3.0] };
+        let s = Settings {
+            sharpen: 0.65,
+            clamp: 0.035,
+            vibrance: 0.15,
+            clarity: 0.30,
+            contrast: 0.12,
+            warmth: 0.14,
+            balance: [1.0, 2.0, 3.0],
+        };
         let c = constants(&s, 2560, 1440);
         let f = f32::from_bits;
-        assert_eq!((f(c[0]), f(c[1]), f(c[2])), (0.65, 0.035, 0.15));
-        assert_eq!((f(c[4]), f(c[5]), f(c[6])), (1.0, 2.0, 3.0));
-        assert_eq!((c[8], c[9]), (2559, 1439));
+        assert_eq!((f(c[0]), f(c[1]), f(c[2]), f(c[3])), (0.65, 0.035, 0.15, 0.30));
+        assert_eq!((f(c[4]), f(c[5]), f(c[6]), f(c[7])), (1.0, 2.0, 3.0, 0.12));
+        assert_eq!(f(c[8]), 0.14);
+        assert_eq!((c[10], c[11]), (2559, 1439));
     }
 
     #[test]

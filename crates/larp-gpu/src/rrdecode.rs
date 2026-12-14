@@ -60,7 +60,8 @@ float3 oct24(float4 t)
     float f = saturate(-n.z);
     n.x += n.x >= 0.0 ? -f : f;
     n.y += n.y >= 0.0 ? -f : f;
-    return normalize(n);
+    float len2 = dot(n, n);
+    return len2 > 1e-12 ? n * rsqrt(len2) : float3(0.0, 0.0, 1.0);
 }
 
 [RootSignature(LARP_RR_ROOT)]

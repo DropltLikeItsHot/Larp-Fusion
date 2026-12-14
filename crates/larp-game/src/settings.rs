@@ -48,18 +48,36 @@ pub enum Target {
     UpscalerAutoExposure,
     /// Live exposure brightness offset in EV (`larp_gpu::planes`): -2.0 to +2.0.
     Exposure,
+    /// Live visual grading preset (`larp_gpu::postfx`): 0 off, 1 natural, 2 crisp_cinema,
+    /// 3 golden_sunset, 4 photoreal.
+    VisualPreset,
     /// Live Luma Sharpen post-composite pass (`larp_gpu::postfx`): 0.0 (off) to 3.0.
     LumaSharpen,
+    /// Live Micro-Clarity local contrast post-composite pass (`larp_gpu::postfx`): 0.0 (off) to 1.0.
+    Clarity,
+    /// Live Filmic S-Curve Contrast post-composite pass (`larp_gpu::postfx`): -0.5 to +0.5 (0.0 off).
+    Contrast,
+    /// Live Perceptual Colour Warmth post-composite pass (`larp_gpu::postfx`): -0.5 to +0.5 (0.0 off).
+    Warmth,
     /// Live Vibrance post-composite pass (`larp_gpu::postfx`): -1.0 to +1.0 (0.0 off).
     Vibrance,
     /// Live base-plane firefly/speckle filter (`larp_gpu::planes`): 0 off, 1 on.
     SpeckleFilter,
+    /// Live draw-distance scale (`larp_hle::settings`): scales un-overridden `lod_scale`,
+    /// `grass_lod`, and inverse `small_cull_threshold`.
+    DrawScale,
     /// Startup picture/artifact env switch read from `settings.ini` ahead of GPU/shader init.
     StartupSwitch {
         var: &'static str,
         on_val: &'static str,
         off_val: &'static str,
         default_on: bool,
+    },
+    /// Multi-value startup env choice read from `settings.ini` ahead of GPU/DLSS init.
+    /// Each choice's value indexes into `values` (empty string leaves `var` unset).
+    StartupChoice {
+        var: &'static str,
+        values: &'static [&'static str],
     },
     /// The radar on a native ultrawide output (`larp_gpu::hud_layout`):
     /// 0 centered with the rest of the HUD, 1 at the screen's left edge.
@@ -278,11 +296,17 @@ impl Target {
             Target::Sharpening => Some("off"),
             Target::UpscalerAutoExposure => Some("off: the game's exposure"),
             Target::Exposure => Some("0.0 EV"),
-            Target::LumaSharpen => Some("off"),
-            Target::Vibrance => Some("off"),
+            Target::VisualPreset => Some("off"),
+            Target::LumaSharpen => Some("off (or visual preset)"),
+            Target::Clarity => Some("off (or visual preset)"),
+            Target::Contrast => Some("off (or visual preset)"),
+            Target::Warmth => Some("off (or visual preset)"),
+            Target::Vibrance => Some("off (or visual preset)"),
             Target::SpeckleFilter => Some("on"),
+            Target::DrawScale => Some("100% (console draw distance)"),
             Target::StartupSwitch { default_on: true, .. } => Some("on"),
             Target::StartupSwitch { default_on: false, .. } => Some("off"),
+            Target::StartupChoice { .. } => Some("auto"),
             Target::HudPlacement => Some("centered"),
             Target::HudScale => Some("100%"),
             Target::Reflex => Some("off; on with frame generation"),
@@ -344,7 +368,7 @@ impl Target {
     /// of the layer's own options).
     pub const fn in_block(self) -> bool {
         match self {
-            Target::Field { .. } | Target::OutputSize { .. } => true,
+            Target::Field { .. } | Target::OutputSize { .. } | Target::DrawScale => true,
             Target::UpscalerScale
             | Target::OwnScale
             | Target::Reflex
@@ -354,10 +378,15 @@ impl Target {
             | Target::HudPlacement
             | Target::HudScale
             | Target::Exposure
+            | Target::VisualPreset
             | Target::LumaSharpen
+            | Target::Clarity
+            | Target::Contrast
+            | Target::Warmth
             | Target::Vibrance
             | Target::SpeckleFilter
             | Target::StartupSwitch { .. }
+            | Target::StartupChoice { .. }
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
@@ -653,15 +682,17 @@ impl Setting {
             _ => {}
         }
         match self.key {
-            "resolution" | "frame_rate" | "sync_interval" | "desired_fps" | "exposure" | "luma_sharpen" | "vibrance"
+            "resolution" | "frame_rate" | "sync_interval" | "desired_fps" | "exposure"
+            | "visual_preset" | "luma_sharpen" | "clarity" | "contrast" | "warmth" | "vibrance"
             | "speckle_filter" | "anisotropy_16x" | "clamp_hdr" | "water_colour_fix" | "water_dot_fix"
             | "remove_dof" | "remove_vignette" | "remove_aim_vignette" | "remove_lens_flare"
+            | "remove_heat_haze" | "remove_dark_edges"
             | "gamma" | "hud_placement" | "hud_scale"
             | "first_person" | "prepare_shaders" | "motion_blur" | "motion_blur_limit" | "motion_blur_scale" | "monitor" | "frame_cap"
             | "frame_pacing" => Topic::Display,
             "hdr_tonemap" | "hdr_peak_nits" | "hdr_game_nits" | "hdr_black_floor" | "hdr_highlights" | "hdr_shadows" | "hdr_contrast" | "hdr_saturation" | "hdr_vignette" => Topic::Display,
             "upscaler" | "upscaler_mode" | "upscaler_sharpening" | "upscaler_auto_exposure" | "scaling_mode" | "taa" | "sharpen_intensity"
-            | "texture_detail" => {
+            | "texture_detail" | "manual_mip_bias" | "dlss_preset" | "dlss_rr_preset" => {
                 Topic::Upscaling
             }
             "rt_directional_shadows" | "rt_local_shadows" | "rt_lod_light_shadows" | "rt_dynamic_shadows" | "shadow_soft_shadows"
@@ -732,8 +763,11 @@ const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
 const MOUSE_SENS: &[Choice] =
     &[c("0.1", 0.1), c("0.25", 0.25), c("0.5", 0.5), c("0.75", 0.75), c("1", 1.0), c("1.25", 1.25), c("1.5", 1.5), c("2", 2.0), c("3", 3.0)];
 /// The title's quality levels (its enum table 0x146D70D18 also has
-/// Custom 4 and Special 5, which are not offered).
+/// Custom 4 and Special 5, which are not offered on most settings).
 const QUALITY: &[Choice] = &[c("low", 0.0), c("medium", 1.0), c("high", 2.0), c("ultra", 3.0)];
+/// Quality levels including console tier 4 (water & volumetrics run at tier 4 on Xbox Series for
+/// rich ocean colors and atmospheric depth; picking ultra/3 downgrades ocean color).
+const QUALITY_CONSOLE4: &[Choice] = &[c("low", 0.0), c("medium", 1.0), c("high", 2.0), c("ultra", 3.0), c("console", 4.0)];
 /// The ray-tracing structures' levels with the title's tier 4 (`ultra+`: full-detail ray-tracing
 /// meshes, wider near and detail ranges, 16/16 dynamic slices; PR #248 by sov87). Not verified
 /// here yet; neither console's default, so F10 marks it ([`Mark`]).
@@ -1116,13 +1150,30 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("LARP_EXPOSURE"),
     },
     Setting {
+        key: "visual_preset",
+        page: Page::Picture,
+        label: "Visual preset",
+        about: "Live pre-HUD cinematic grading preset (Larp-Fusion 1.2): natural, crisp_cinema, golden_sunset (rich warm sunlight and deep ocean colour), or photoreal. Individual sliders below override the preset live. Off uses zero GPU overhead.",
+        target: Target::VisualPreset,
+        choices: &[
+            c("off", 0.0),
+            c("natural", 1.0),
+            c("crisp_cinema", 2.0),
+            c("golden_sunset", 3.0),
+            c("photoreal", 4.0),
+        ],
+        when: When::Now,
+        env: Some("LARP_VISUAL_PRESET"),
+    },
+    Setting {
         key: "luma_sharpen",
         page: Page::Picture,
         label: "Luma sharpen",
-        about: "Live post-composite luminance sharpening (Gimzzy V4.8 / SweetFX LumaSharpen). Sharpens edges cleanly without colour halos. Works immediately without restarting.",
+        about: "Live post-composite luminance sharpening (Gimzzy V4.8 / SweetFX LumaSharpen). Sharpens edges cleanly without colour halos. Leave at default to inherit Visual preset.",
         target: Target::LumaSharpen,
         choices: &[
             c("off", 0.0),
+            c("0.25", 0.25),
             c("0.35", 0.35),
             c("0.65", 0.65),
             c("1.0", 1.0),
@@ -1134,10 +1185,60 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("LARP_LUMASHARPEN"),
     },
     Setting {
+        key: "clarity",
+        page: Page::Picture,
+        label: "Micro-clarity",
+        about: "Live wide-radius local contrast enhancement (Larp-Fusion 1.2): makes water ripples, foliage, wood, and facades pop with midtone highlight/shadow protection. Leave at default to inherit Visual preset.",
+        target: Target::Clarity,
+        choices: &[
+            c("off", 0.0),
+            c("0.15", 0.15),
+            c("0.30", 0.3),
+            c("0.50", 0.5),
+            c("0.75", 0.75),
+        ],
+        when: When::Now,
+        env: Some("LARP_CLARITY"),
+    },
+    Setting {
+        key: "contrast",
+        page: Page::Picture,
+        label: "Filmic contrast",
+        about: "Live highlight-safe filmic S-curve contrast (Larp-Fusion 1.2): deepens midtone punch while protecting bright sun highlights and HDR speculars. Leave at default to inherit Visual preset.",
+        target: Target::Contrast,
+        choices: &[
+            c("-0.20", -0.2),
+            c("-0.10", -0.1),
+            c("off", 0.0),
+            c("+0.10", 0.1),
+            c("+0.20", 0.2),
+            c("+0.30", 0.3),
+        ],
+        when: When::Now,
+        env: Some("LARP_CONTRAST"),
+    },
+    Setting {
+        key: "warmth",
+        page: Page::Picture,
+        label: "Colour warmth",
+        about: "Live luma-neutral warm/cool colour balance (Larp-Fusion 1.2): adds golden sunlight warmth (+) or crisp cool coastal tone (-) while protecting deep shadows and pure white highlights. Leave at default to inherit Visual preset.",
+        target: Target::Warmth,
+        choices: &[
+            c("-0.20", -0.2),
+            c("-0.10", -0.1),
+            c("off", 0.0),
+            c("+0.10", 0.1),
+            c("+0.18", 0.18),
+            c("+0.25", 0.25),
+        ],
+        when: When::Now,
+        env: Some("LARP_WARMTH"),
+    },
+    Setting {
         key: "vibrance",
         page: Page::Picture,
         label: "Vibrance",
-        about: "Live post-composite colour vibrance (Gimzzy V4.8): boosts muted colours while preserving skin tones and already-saturated hues. Works immediately without restarting.",
+        about: "Live post-composite colour vibrance (Gimzzy V4.8): boosts muted colours while preserving skin tones and already-saturated hues. Leave at default to inherit Visual preset.",
         target: Target::Vibrance,
         choices: &[
             c("-0.5", -0.5),
@@ -1162,12 +1263,77 @@ pub const SETTINGS: &[Setting] = &[
         env: None,
     },
     Setting {
+        key: "draw_scale",
+        page: Page::Picture,
+        label: "Draw distance scale",
+        about: "Live world draw-distance scale (Gimzzy V4.8): scales object detail distance, grass detail distance, and small-object culling together. Works immediately without restarting.",
+        target: Target::DrawScale,
+        choices: &[
+            c("75%", 0.75),
+            c("100%", 1.0),
+            c("125%", 1.25),
+            c("150%", 1.5),
+            c("200%", 2.0),
+        ],
+        when: When::Now,
+        env: Some("LARP_DRAW_SCALE"),
+    },
+    Setting {
+        key: "manual_mip_bias",
+        page: Page::Picture,
+        label: "Texture mip bias",
+        about: "Live texture LOD sharpness bias (below 0 sharper textures at distance, above 0 softer). Pairs cleanly with 16x Anisotropic Filtering and DLAA/DLSS. Works immediately without restarting.",
+        target: Target::Field { at: 0x620, kind: Kind::F32 },
+        choices: &[
+            c("-2", -2.0),
+            c("-1.5", -1.5),
+            c("-1", -1.0),
+            c("-0.5", -0.5),
+            c("-0.25", -0.25),
+            c("0", 0.0),
+            c("0.5", 0.5),
+            c("1", 1.0),
+        ],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "dlss_preset",
+        page: Page::Picture,
+        label: "DLSS model preset",
+        about: "Selects the NVIDIA DLSS Super Resolution neural model (LARP_DLSS_PRESET). Auto uses Transformer M (K for DLAA) on RTX 40/50 and CNN E on RTX 20/30. Takes effect at the next start.",
+        target: Target::StartupChoice { var: "LARP_DLSS_PRESET", values: &["", "k", "m", "e"] },
+        choices: &[
+            c("auto", 0.0),
+            c("k", 1.0),
+            c("m", 2.0),
+            c("e", 3.0),
+        ],
+        when: When::Restart("DLSS model preset is chosen when NGX initialises"),
+        env: None,
+    },
+    Setting {
+        key: "dlss_rr_preset",
+        page: Page::Picture,
+        label: "DLSS RR preset",
+        about: "Selects the NVIDIA DLSS Ray Reconstruction denoiser preset (LARP_DLSS_RR_PRESET: default, d, e, f). Takes effect at the next start.",
+        target: Target::StartupChoice { var: "LARP_DLSS_RR_PRESET", values: &["", "d", "e", "f"] },
+        choices: &[
+            c("default", 0.0),
+            c("d", 1.0),
+            c("e", 2.0),
+            c("f", 3.0),
+        ],
+        when: When::Restart("DLSS Ray Reconstruction preset is chosen when NGX initialises"),
+        env: None,
+    },
+    Setting {
         key: "anisotropy_16x",
         page: Page::Picture,
         label: "Anisotropic filtering 16x",
-        about: "Forces 16x anisotropic filtering on all anisotropic samplers for sharper roads, shores, and angled surfaces (point/bilinear samplers left untouched). Takes effect at the next start.",
-        target: Target::StartupSwitch { var: "LARP_ANISO_16", on_val: "1", off_val: "0", default_on: false },
-        choices: &[c("off", 0.0), c("16x", 1.0)],
+        about: "Forces 16x anisotropic filtering on all anisotropic samplers for razor-sharp roads, wooden docks, beaches, and shorelines (on by default in Larp-Fusion 1.2). Takes effect at the next start.",
+        target: Target::StartupSwitch { var: "LARP_ANISO_16", on_val: "1", off_val: "0", default_on: true },
+        choices: &[c("16x", 1.0), c("off", 0.0)],
         when: When::Restart("samplers and root signatures are built at startup"),
         env: None,
     },
@@ -1195,9 +1361,9 @@ pub const SETTINGS: &[Setting] = &[
         key: "water_dot_fix",
         page: Page::Picture,
         label: "Water dot fix",
-        about: "Gimzzy V4.8 Water dot fix (LARP_ALIAS_OWN=26): gives the R11G11B10 scene copy read by water its own private video memory to eliminate dots along waterlines. Lighter than Water colour fix. Takes effect at the next start.",
-        target: Target::StartupSwitch { var: "LARP_ALIAS_OWN", on_val: "26", off_val: "", default_on: false },
-        choices: SWITCH,
+        about: "Water dot fix (LARP_ALIAS_OWN=26, on by default in Larp-Fusion 1.2): keeps the R11G11B10 water scene copy in private video memory to eliminate waterline dots and pairs with shoreline float separation. Takes effect at the next start.",
+        target: Target::StartupSwitch { var: "LARP_ALIAS_OWN", on_val: "26", off_val: "0", default_on: true },
+        choices: &[c("on", 1.0), c("off", 0.0)],
         when: When::Restart("alias pool placement is fixed at startup"),
         env: None,
     },
@@ -1239,6 +1405,26 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::StartupSwitch { var: "LARP_NO_LENS_FLARE", on_val: "1", off_val: "0", default_on: false },
         choices: SWITCH,
         when: When::Restart("applied to lens flare shaders at startup"),
+        env: None,
+    },
+    Setting {
+        key: "remove_heat_haze",
+        page: Page::Picture,
+        label: "Remove heat haze",
+        about: "Removes wavy heat-haze UV shimmer over roads and distant water while keeping atmospheric scattering intact (Gimzzy V4.8, LARP_NO_HEAT_HAZE=1). Takes effect at the next start.",
+        target: Target::StartupSwitch { var: "LARP_NO_HEAT_HAZE", on_val: "1", off_val: "0", default_on: false },
+        choices: SWITCH,
+        when: When::Restart("applied to HeatHaze shaders at startup"),
+        env: None,
+    },
+    Setting {
+        key: "remove_dark_edges",
+        page: Page::Picture,
+        label: "Remove dark edges",
+        about: "Removes the timecycle top/bottom dark screen gradient at night and twilight (LARP_NO_SCREEN_GRADIENT=1). Takes effect at the next start.",
+        target: Target::StartupSwitch { var: "LARP_NO_SCREEN_GRADIENT", on_val: "1", off_val: "0", default_on: false },
+        choices: SWITCH,
+        when: When::Restart("applied to composite and local-exposure grid shaders at startup"),
         env: None,
     },
     Setting {
@@ -2105,8 +2291,8 @@ pub const SETTINGS: &[Setting] = &[
     untested("subsurface_scatter_quality", "Subsurface scattering", "Quality of subsurface scattering (skin and the like).", 0x4c8, Kind::I32, QUALITY, When::Reset),
     untested("tessellation", "Tessellation", "Tessellation level.", 0x4d0, Kind::I32, QUALITY, When::Now),
     untested("texture_quality", "Texture quality", "Texture quality; no reader of it was found.", 0x4d4, Kind::I32, QUALITY, When::Now),
-    untested("volumetrics_quality", "Volumetrics quality", "Quality of volumetric effects (fog, light shafts).", 0x4d8, Kind::I32, QUALITY, When::Now),
-    untested("water_quality", "Water quality", "Quality of water.", 0x4dc, Kind::I32, QUALITY, When::Now),
+    untested("volumetrics_quality", "Volumetrics quality", "Quality of volumetric effects (fog, light shafts). Default / console (4) keeps Xbox Series' full level-4 atmospheric depth.", 0x4d8, Kind::I32, QUALITY_CONSOLE4, When::Now),
+    untested("water_quality", "Water quality", "Quality of water. Default / console (4) keeps Xbox Series' rich level-4 ocean colours (picking ultra/3 downgrades ocean colour).", 0x4dc, Kind::I32, QUALITY_CONSOLE4, When::Now),
     untested("async_compute_enabled", "Asynchronous compute", "Lets the title run work on its asynchronous compute queue.", 0x4f0, Kind::Bool, SWITCH, When::Now),
     untested("alpha_transmission", "Light through thin surfaces", "Quality of light through thin surfaces (leaves, cloth).", 0x4f4, Kind::I32, QUALITY, When::Now),
     console_field("bvh_quality", "Ray-tracing structure quality", "Quality of the structures the rays are traced through. larp's default: Low. The console's own (Series S: low, Series X: high). Ultra and ultra+ are unlocked in 1.3.3.", 0x4f8, Kind::I32, QUALITY_BVH, When::Now),
@@ -2173,7 +2359,6 @@ pub const SETTINGS: &[Setting] = &[
     untested("map_msaa", "Map multisampling", "Multisampling of the map.", 0x618, Kind::Bool, SWITCH, When::Now),
     untested("vrs_enabled", "Variable-rate shading", "Variable-rate shading.", 0x619, Kind::Bool, SWITCH, When::Now),
     untested("timecycle_quality", "Time-of-day quality", "Quality of the time-of-day effects.", 0x61c, Kind::I32, QUALITY, When::Now),
-    untested("manual_mip_bias", "Texture level bias", "Texture level bias added by hand (below 0 sharper, above 0 blurrier).", 0x620, Kind::F32, &[c("-2", -2.0), c("-1", -1.0), c("-0.5", -0.5), c("0", 0.0), c("0.5", 0.5), c("1", 1.0)], When::Now),
 ];
 
 #[cfg(test)]

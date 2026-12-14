@@ -26,8 +26,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("Larp-Fusion")]
 [assembly: AssemblyDescription("Settings and start for Larp-Fusion")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 namespace Larp
 {
@@ -693,22 +693,62 @@ namespace Larp
                 new string[] { "off", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1" },
                 new string[] { "Off", "0.1", "0.2", "0.3 (light)", "0.4", "0.5 (medium)", "0.6", "0.7", "0.8 (strong)", "0.9", "1.0" },
                 "Sharpening of the upscaled picture: FSR's own under FSR, NVIDIA Image Scaling's or AMD CAS's under DLSS (DLSS sharpener, below), and the same on the game's own anti-aliasing (TAA) with Upscaler off." + f10) { Ini = "upscaler_sharpening", Kind = Kind.Slider });
-            list.Add(new Opt(Group.Upscaling, "lumasharpen", "Luma sharpen", "off",
-                new string[] { "off", "0.35", "0.65", "1.0", "1.5", "2.0", "3.0" },
-                new string[] { "Off", "0.35 (light)", "0.65 (medium)", "1.0", "1.5 (strong)", "2.0", "3.0" },
-                "Live luminance sharpening after the game's colour grading, before the HUD (Gimzzy V4.8). Works with any upscaler." + f10) { Ini = "luma_sharpen", Kind = Kind.Slider });
-            list.Add(new Opt(Group.Picture, "vibrance", "Vibrance", "off",
-                new string[] { "-0.5", "-0.25", "off", "+0.15", "+0.30", "+0.50", "+0.75" },
-                new string[] { "-0.5", "-0.25", "Off", "+0.15 (light)", "+0.30 (medium)", "+0.50 (strong)", "+0.75" },
-                "Live colour vibrance after colour grading, before the HUD (Gimzzy V4.8): boosts muted colours while keeping skin tones and saturated hues natural." + f10) { Ini = "vibrance", Kind = Kind.Slider });
+            list.Add(new Opt(Group.Upscaling, "manual_mip_bias", "Texture mip bias", "default",
+                new string[] { "default", "-2", "-1.5", "-1", "-0.5", "-0.25", "0", "0.5", "1" },
+                new string[] { "Default", "-2.0 (sharpest)", "-1.5", "-1.0", "-0.5", "-0.25", "0.0", "+0.5", "+1.0" },
+                "Live texture LOD sharpness bias (below 0 sharper textures at distance). Pairs cleanly with 16x Anisotropic Filtering and DLAA/DLSS." + f10) { Ini = "manual_mip_bias", Kind = Kind.Slider });
+            list.Add(new Opt(Group.Upscaling, "dlss_preset", "DLSS model preset", "auto",
+                new string[] { "auto", "k", "m", "e" },
+                new string[] { "Auto (M / K for DLAA)", "K (Transformer DLAA)", "M (Transformer v2)", "E (CNN)" },
+                "Selects the NVIDIA DLSS Super Resolution neural model (LARP_DLSS_PRESET). Auto uses Transformer M (K for DLAA) on RTX 40/50 and CNN E on RTX 20/30. Takes effect at the next start." + f10) { Ini = "dlss_preset" });
+            list.Add(new Opt(Group.Upscaling, "dlss_rr_preset", "DLSS RR preset", "default",
+                new string[] { "default", "d", "e", "f" },
+                new string[] { "Default", "Preset D", "Preset E", "Preset F" },
+                "Selects the NVIDIA DLSS Ray Reconstruction denoiser preset (LARP_DLSS_RR_PRESET). Takes effect at the next start." + f10) { Ini = "dlss_rr_preset" });
+            list.Add(new Opt(Group.Upscaling, "lumasharpen", "Luma sharpen", "default",
+                new string[] { "default", "off", "0.25", "0.35", "0.65", "1.0", "1.5", "2.0", "3.0" },
+                new string[] { "Auto / Preset", "Off", "0.25", "0.35 (light)", "0.65 (medium)", "1.0", "1.5 (strong)", "2.0", "3.0" },
+                "Live luminance sharpening after colour grading, before the HUD. Leave on Auto/Preset to inherit Visual preset." + f10) { Ini = "luma_sharpen", Kind = Kind.Slider });
+            list.Add(new Opt(Group.Picture, "visual_preset", "Visual preset", "off",
+                new string[] { "off", "natural", "crisp_cinema", "golden_sunset", "photoreal" },
+                new string[] { "Off (vanilla)", "Natural", "Crisp Cinema", "Golden Sunset", "Photoreal" },
+                "Live pre-HUD cinematic grading preset (Larp-Fusion 1.2): sets Micro-Clarity, Filmic Contrast, Warmth, Vibrance, and Luma Sharpen together. Individual sliders below override live. Off uses zero GPU overhead." + f10) { Ini = "visual_preset" });
+            list.Add(new Opt(Group.Picture, "clarity", "Micro-clarity", "default",
+                new string[] { "default", "off", "0.15", "0.30", "0.50", "0.75" },
+                new string[] { "Auto / Preset", "Off", "0.15 (light)", "0.30 (medium)", "0.50 (strong)", "0.75" },
+                "Live wide-radius local contrast enhancement (Larp-Fusion 1.2): makes water ripples, foliage, wood, and facades pop while protecting shadows and highlights." + f10) { Ini = "clarity", Kind = Kind.Slider });
+            list.Add(new Opt(Group.Picture, "contrast", "Filmic contrast", "default",
+                new string[] { "default", "-0.20", "-0.10", "off", "+0.10", "+0.20", "+0.30" },
+                new string[] { "Auto / Preset", "-0.20", "-0.10", "Off", "+0.10", "+0.20", "+0.30" },
+                "Live highlight-safe filmic S-curve contrast (Larp-Fusion 1.2): deepens midtone punch while protecting bright sun highlights and HDR speculars." + f10) { Ini = "contrast", Kind = Kind.Slider });
+            list.Add(new Opt(Group.Picture, "warmth", "Colour warmth", "default",
+                new string[] { "default", "-0.20", "-0.10", "off", "+0.10", "+0.18", "+0.25" },
+                new string[] { "Auto / Preset", "-0.20 (cool)", "-0.10", "Off", "+0.10", "+0.18 (sunset)", "+0.25 (warm)" },
+                "Live luma-neutral warm/cool colour balance (Larp-Fusion 1.2): adds golden sunlight warmth (+) or crisp cool coastal tone (-) without shifting exposure." + f10) { Ini = "warmth", Kind = Kind.Slider });
+            list.Add(new Opt(Group.Picture, "vibrance", "Vibrance", "default",
+                new string[] { "default", "-0.5", "-0.25", "off", "+0.15", "+0.30", "+0.50", "+0.75" },
+                new string[] { "Auto / Preset", "-0.5", "-0.25", "Off", "+0.15 (light)", "+0.30 (medium)", "+0.50 (strong)", "+0.75" },
+                "Live colour vibrance after colour grading, before the HUD: boosts muted colours while keeping skin tones and saturated hues natural." + f10) { Ini = "vibrance", Kind = Kind.Slider });
+            list.Add(new Opt(Group.Picture, "draw_scale", "Draw distance", "default",
+                new string[] { "default", "75%", "100%", "125%", "150%", "200%" },
+                new string[] { "Default", "75%", "100%", "125%", "150%", "200%" },
+                "Live world draw-distance scale (Gimzzy V4.8): scales object detail distance, grass detail distance, and small-object culling together." + f10) { Ini = "draw_scale", Kind = Kind.Segments });
             list.Add(new Opt(Group.Picture, "speckle_filter", "Speckle filter", "on",
                 new string[] { "on", "off" },
                 new string[] { "On", "Off" },
                 "Live V4.7/V4.8 base-plane firefly/speckle filter: cleans lone bright or dark dots in reflections and glass using the brightest neighbour's true colour." + f10) { Ini = "speckle_filter" });
-            list.Add(new Opt(Group.Picture, "anisotropy_16x", "Anisotropic 16x", "off",
-                new string[] { "off", "16x" },
-                new string[] { "Game's own", "16x" },
-                "Forces 16x anisotropic filtering on all anisotropic samplers for sharper roads, wood, and shores at flat angles (point/bilinear samplers stay untouched). Takes effect at the next start." + f10) { Ini = "anisotropy_16x" });
+            list.Add(new Opt(Group.Picture, "anisotropy_16x", "Anisotropic 16x", "16x",
+                new string[] { "16x", "off" },
+                new string[] { "16x (default)", "Game's own" },
+                "Forces 16x anisotropic filtering on all anisotropic samplers for sharper roads, wood, beaches, and shores at flat angles (on by default in Larp-Fusion 1.2). Takes effect at the next start." + f10) { Ini = "anisotropy_16x" });
+            list.Add(new Opt(Group.Picture, "remove_heat_haze", "Remove heat haze", "off",
+                new string[] { "off", "on" },
+                new string[] { "Off", "On" },
+                "Removes wavy heat-haze UV shimmer over roads and distant water while keeping atmospheric scattering intact (Gimzzy V4.8). Takes effect at the next start." + f10) { Ini = "remove_heat_haze" });
+            list.Add(new Opt(Group.Picture, "remove_dark_edges", "Remove dark edges", "off",
+                new string[] { "off", "on" },
+                new string[] { "Off", "On" },
+                "Removes the timecycle top/bottom dark screen gradient at night and twilight (LARP_NO_SCREEN_GRADIENT=1). Takes effect at the next start." + f10) { Ini = "remove_dark_edges" });
             list.Add(new Opt(Group.Picture, "clamp_hdr", "Black square guard", "off",
                 new string[] { "off", "on" },
                 new string[] { "Off", "On" },
@@ -717,10 +757,10 @@ namespace Larp
                 new string[] { "off", "on" },
                 new string[] { "Off", "On" },
                 "Gimzzy V4.8 Water colour fix: keeps textures private out of the shared alias heap to eliminate coloured lines along water edges. Takes effect at the next start." + f10) { Ini = "water_colour_fix" });
-            list.Add(new Opt(Group.Picture, "water_dot_fix", "Water dot fix", "off",
-                new string[] { "off", "on" },
-                new string[] { "Off", "On" },
-                "Gimzzy V4.8 Water dot fix: keeps the R11G11B10 water scene copy in private memory to remove dots along waterlines. Lighter than Water colour fix. Takes effect at the next start." + f10) { Ini = "water_dot_fix" });
+            list.Add(new Opt(Group.Picture, "water_dot_fix", "Water dot fix", "on",
+                new string[] { "on", "off" },
+                new string[] { "On (default)", "Off" },
+                "Water dot fix (on by default in Larp-Fusion 1.2): keeps the R11G11B10 water scene copy in private memory to remove dots along waterlines and pairs with shoreline float separation. Takes effect at the next start." + f10) { Ini = "water_dot_fix" });
             list.Add(new Opt(Group.Picture, "exposure", "Exposure", "0.0",
                 new string[] { "-2.0", "-1.5", "-1.0", "-0.75", "-0.5", "-0.25", "0.0", "+0.25", "+0.5", "+0.75", "+1.0", "+1.5", "+2.0" },
                 new string[] { "-2.0 EV", "-1.5 EV", "-1.0 EV", "-0.75 EV", "-0.5 EV", "-0.25 EV", "Off", "+0.25 EV", "+0.5 EV", "+0.75 EV", "+1.0 EV", "+1.5 EV", "+2.0 EV" },
@@ -1500,7 +1540,7 @@ namespace Larp
 
         public MainForm()
         {
-            Text = "Larp-Fusion 1.1";
+            Text = "Larp-Fusion 1.2";
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -1524,7 +1564,7 @@ namespace Larp
             logo.SetBounds(24, 24, 24, 24);
             Label name = Theme.Label("larp-fusion", Theme.Brand, Theme.Text);
             name.Location = new Point(56, 24 + (24 - Theme.Unscaled(name.PreferredHeight)) / 2);
-            Label version = Theme.Label("1.1", Theme.Figures, Theme.Faint);
+            Label version = Theme.Label("1.2", Theme.Figures, Theme.Faint);
             version.Location = new Point(56 + Theme.Unscaled(name.PreferredWidth) + 4, 24 + (24 - Theme.Unscaled(version.PreferredHeight)) / 2 + 1);
             Label section = Theme.Label("Settings", Theme.Figures, Theme.Faint);
             section.Location = new Point(24, 88);

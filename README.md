@@ -6,10 +6,27 @@
 replacement, sharpness, hair, water, VRAM, and anti-hitch fixes — plus automatic **2048 MiB+ NVIDIA shader heap** launch
 (`bin\exoborne.exe`) with zero admin rights.
 
-**Current version: 1.1.0.** Changes: [CHANGELOG.md](CHANGELOG.md). Known problems: [ISSUES.md](ISSUES.md). Credits & upstream attributions: [CREDITS.md](CREDITS.md).
+**Current version: 1.2.0 (Pre-release).** Changes: [CHANGELOG.md](CHANGELOG.md). Known problems: [ISSUES.md](ISSUES.md). Credits & upstream attributions: [CREDITS.md](CREDITS.md).
 
 **This repository and the release contain no game files, code or assets.** You need your own copy of the game
 (the Xbox Series files). Larp-Fusion is not affiliated with or endorsed by the game's developer or publisher.
+
+## Highlights in Larp-Fusion v1.2.0 (Pre-release — Graphics & Water Update)
+- **Water Graphics Fixes:**
+  - **Shoreline Blue-Fringe Separation (`poolheap.rs`, vodka PR #443 / rison1337):** keeps partially overlapping `RGBA32F` shoreline UAV (`691c456b95e4519f`) and `R11G11B10_FLOAT` RT+UAV strictly disjoint in the alias heap so incompatible D3D12 opaque layouts never leave blue shoreline fringes.
+  - **Water Dot Fix ON by Default (`LARP_ALIAS_OWN=26`):** keeps the `R11G11B10_FLOAT` water scene copy in private video memory out of the box (eliminating waterline dots even on alias-shared cards).
+  - **Console Level-4 Ocean Colour Protection (`water_quality` & `volumetrics_quality`):** adds the native `console` (4) tier alongside `default` so cycling quality settings never downgrades Xbox Series' deep ocean colours or volumetric atmosphere to tier 3 (`ultra`).
+  - **DLSS Ray Reconstruction Water & Reflection Stability (`rrfixes.rs`, `rrdecode.rs`):** enables PR #248's `reset`, `fallback`, and `exposure` fixes by default (`LARP_RR_FIXES=all`) and adds a zero-length normal guard in `oct24` decoding so unwritten sky/water edge pixels never inject NaN normals or drop RR to SR across frame resets.
+- **Live Pre-HUD Cinematic Grading & Micro-Clarity Engine (`postfx.rs` — 0 GPU overhead when off):**
+  - **5 Live Visual Presets (`visual_preset`):** `off`, `natural`, `crisp_cinema`, `golden_sunset` (warm golden-hour sunlight, deep coastal water, sharp micro-detail, protected sun highlights), and `photoreal`.
+  - **Individual Live Knobs (override any preset live in F10 / Launcher):** **Micro-Clarity (`clarity`)** wide-radius midtone local contrast, **Filmic S-Curve Contrast (`contrast`)** with HDR highlight protection, **Perceptual Colour Warmth (`warmth`)** luma-neutral warm/cool balance, plus **Luma Sharpen** and **Vibrance**.
+- **Engine Sharpness, DLSS Presets, & Atmosphere Upgrades:**
+  - **16× Anisotropic Filtering ON by Default (`anisotropy_16x`)** for razor-sharp roads, wooden docks, beaches, and shorelines at oblique angles (point/bilinear samplers untouched).
+  - **Live Texture Mip Bias (`manual_mip_bias`)** promoted to F10 > Upscaling & Launcher (`-2.0` to `+1.0`).
+  - **Live Draw Distance Scale (`draw_scale`, Gimzzy V4.8)** (`75%`–`200%`, scales `lod_scale`, `grass_lod`, and small-object culling together).
+  - **DLSS Model Preset (`dlss_preset`: Auto / K / M / E)** & **DLSS RR Preset (`dlss_rr_preset`: Default / D / E / F)** selectable directly in F10 & Launcher.
+  - **Heat Haze Removal (`remove_heat_haze`, Gimzzy V4.8 `LARP_NO_HEAT_HAZE=1`)** and **Remove Dark Edges (`remove_dark_edges`, `LARP_NO_SCREEN_GRADIENT=1`)** exposed in F10 & Launcher.
+- **Everything from Larp-Fusion v1.1.0 & v1.0.0 Preserved:** automatic **2048 MiB+ NVIDIA shader heap** (`bin\exoborne.exe`, zero admin), 69 visually identical `LARP_FPS_OPT=1` optimizations, Gimzzy V4.8 HLSL replacements (cutout leaf alpha in RT sun shadows, FG glass/water flicker fixes), Nerr 5.2 Ultra GI fixes, Ultra RT 2.0, RenoDRT HDR, and real game exposure for DLSS RR.
 
 ## Highlights in Larp-Fusion v1.1.0
 - **Gimzzy Larp V4.8 Graphics & Shader Upgrades (Full Visual Fidelity):**

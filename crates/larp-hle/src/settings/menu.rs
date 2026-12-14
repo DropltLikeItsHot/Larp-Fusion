@@ -188,10 +188,10 @@ fn owned_addons_about(asked: &[(String, bool)]) -> String {
     )
 }
 
-/// Larp-Fusion's version, as the launcher gives it (`LARP_VERSION`), else this build's own (`1.1.0`,
+/// Larp-Fusion's version, as the launcher gives it (`LARP_VERSION`), else this build's own (`1.2.0`,
 /// when started without the launcher).
 fn version() -> String {
-    std::env::var("LARP_VERSION").ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| "1.1.0".to_owned())
+    std::env::var("LARP_VERSION").ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| "1.2.0".to_owned())
 }
 
 /// The header's version: [`version`], and in a developer's run (`LARP_DEV=1`, every settings guard
@@ -667,7 +667,7 @@ fn show(s: &State) {
         ),
         Some(Item::Version) => (
             "Version".to_owned(),
-            "Larp-Fusion 1.1: DILIH + Nerr 5.2 + Gimzzy V4.8 & community fixes. GPL-3.0-or-later.".to_owned(),
+            "Larp-Fusion 1.2: Water Fixes, Live Cinematic Grading, 16x AF, DILIH + Nerr 5.2 + Gimzzy V4.8 + vodka fixes. GPL-3.0-or-later.".to_owned(),
             String::new(),
             false,
         ),
